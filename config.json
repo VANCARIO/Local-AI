@@ -1,0 +1,8 @@
+{
+    "model_path": "Models AI\\Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+    "system_prompt": "Ты - локальный ИИ-помощник.",
+    "n_ctx": 4096,
+    "n_gpu_layers": -1,
+    "rag_docs_dir": "Docs",
+    "db_path": "chroma_db"
+}
