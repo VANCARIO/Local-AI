@@ -103,3 +103,8 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
 - Факты проверены по коду: config.json, ключи profiles.json (список профилей, 6 штук, active=DeepSeek R1), схема chat_history.db (sessions/messages), версии пакетов, hotkeys, _poll_queue 60 мс.
 - Git-репозитория в F:\LOCAL AI нет, поэтому коммит не делался.
 - README правка: убрал перечисление профилей по именам (это user data, дрейфует) — теперь «multiple named profiles ... current set lives in profiles.json». Версии пакетов помечены как проверенные на 2026-12-02, `config.json` — как пример. AGENTS.md проверен: конкретных инстанциаций user data нет.
+
+## 2026-12-02 — Git repo
+- Initialized git in F:\LOCAL AI (branch main), commit 53a80aa, 23 tracked files.
+- .gitignore excludes venv, Models AI, Cpp (the wrong sm75 wheel), chroma_db, backups, workspace, chat_history.db, logs.
+- Local identity: VANCAR <vancar@local>. No remote configured.
