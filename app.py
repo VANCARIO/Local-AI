@@ -53,7 +53,12 @@ try:
 except Exception:  # not on Windows
     winsound = None
 
-BASE_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    # PyInstaller build: user data (Models AI, LoRA, Docs, profiles.json, ...)
+    # lives next to LocalAI.exe, not inside the temporary extraction folder.
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent
 # engine.py and rag.py use relative paths ("Models AI", "chroma_db", ...)
 os.chdir(BASE_DIR)
 
@@ -110,6 +115,8 @@ def _report_startup_error(exc):
 MODELS_DIR = BASE_DIR / "Models AI"
 LORA_DIR = BASE_DIR / "LoRA"
 CONFIG_FILE = BASE_DIR / "config.json"
+if not CONFIG_FILE.is_file() and getattr(sys, "_MEIPASS", None):
+    CONFIG_FILE = Path(sys._MEIPASS) / "config.json"
 PROFILES_FILE = BASE_DIR / "profiles.json"
 DB_FILE = BASE_DIR / "chat_history.db"
 BACKUP_DIR = BASE_DIR / "backups"
@@ -622,7 +629,13 @@ class ChatDB:
     """Small wrapper around chat_history.db. Used from the main thread only."""
 
     def __init__(self, path):
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), timeout=5.0)
+        try:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            self.conn.execute("PRAGMA busy_timeout=5000")
+        except sqlite3.Error:
+            pass
         self.conn.execute(
             """
             CREATE TABLE IF NOT EXISTS sessions (
@@ -642,6 +655,10 @@ class ChatDB:
                 ts TEXT
             )
             """
+        )
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_session_id "
+            "ON messages(session_id, id)"
         )
         self.conn.commit()
 
@@ -962,6 +979,13 @@ class App(ctk.CTk):
         self._gen_tokens = 0
         self._ctx_used = 0
         self._ctx_total = 0
+        # Token counting runs in a background worker (never on the Tk thread).
+        self._ctx_rev = 0
+        self._ctx_worker_running = False
+        self._ctx_pending = False
+        self._ctx_sig = None
+        self._ctx_state_lock = threading.Lock()
+        self._ctx_next_check = 0.0
         self._vram_used = 0
         self._vram_total = 8192
         self._load_started = 0.0
@@ -1084,7 +1108,10 @@ class App(ctk.CTk):
                     if not isinstance(item, str) or not item.strip():
                         continue
                     try:
-                        resolved = str(Path(item).expanduser().resolve())
+                        ws_path = Path(item).expanduser()
+                        if not ws_path.is_absolute():
+                            ws_path = BASE_DIR / ws_path
+                        resolved = str(ws_path.resolve())
                     except OSError:
                         continue
                     if resolved not in workspaces:
@@ -1094,11 +1121,13 @@ class App(ctk.CTk):
             entry["workspaces"] = workspaces
             raw_active = entry.get("active_workspace")
             try:
-                active_workspace = (
-                    str(Path(raw_active).expanduser().resolve())
-                    if isinstance(raw_active, str) and raw_active.strip()
-                    else ""
-                )
+                if isinstance(raw_active, str) and raw_active.strip():
+                    aw_path = Path(raw_active).expanduser()
+                    if not aw_path.is_absolute():
+                        aw_path = BASE_DIR / aw_path
+                    active_workspace = str(aw_path.resolve())
+                else:
+                    active_workspace = ""
             except OSError:
                 active_workspace = ""
             entry["active_workspace"] = (
@@ -1715,9 +1744,16 @@ class App(ctk.CTk):
 
         Persistence is now explicit: the user clicks "Сохранить настройки"
         (dirty-state highlight lives in AgentTabBuilder). We intentionally do
-        NOT auto-save here so unsaved changes stay visible.
+        NOT auto-save here so unsaved changes stay visible. The values are
+        mirrored into the in-memory profile immediately so Agent/Pipeline
+        toggles apply to the next message even before pressing Save.
         """
-        return
+        if self._busy():
+            return
+        try:
+            self.agent_tab.save_to_profile(self._profile(self.active))
+        except Exception:
+            pass
 
     def _build_model_tab(self, tab):
         self._section(tab, "ПРОФИЛЬ")
@@ -2745,11 +2781,22 @@ class App(ctk.CTk):
             self._oled_set_metrics()
             self._oled_set_timer()
             self._oled_refresh_mods()
+            now = time.monotonic()
+            if (
+                now >= getattr(self, "_ctx_next_check", 0.0)
+                and not self._busy()
+                and not self.loading
+                and not self.unloading
+                and not self._ctx_worker_running
+            ):
+                self._ctx_next_check = now + 0.75
+                self._schedule_context_refresh()
         except Exception:
             pass
         self.after(150, self._oled_tick)
 
     def _context_usage(self):
+        """Return cached context usage; never calls llama.cpp on the Tk thread."""
         match = re.search(
             r"Контекст:\s*(\d+)\s*/\s*(\d+)", self.stats_label.cget("text")
         )
@@ -2757,15 +2804,94 @@ class App(ctk.CTk):
             return int(match.group(1)), int(match.group(2))
         budget = int(getattr(self.engine, "n_ctx", 0) or 0)
         if not budget:
-            budget = int(round(self.slider_vars["n_ctx"].get()))
-        if self._busy():
-            # Never tokenize the whole history while llama.cpp is busy.
-            return self._ctx_used, self._ctx_total or budget
-        used = sum(
-            self.engine.count_tokens(item.get("content", ""))
-            for item in self.history
+            try:
+                budget = int(round(self.slider_vars["n_ctx"].get()))
+            except Exception:
+                budget = 0
+        total = self._ctx_total or budget
+        used = self._ctx_used
+        if not used and self.history:
+            used = sum(
+                max(1, len(str(item.get("content", "") or "")) // 4)
+                for item in self.history
+            )
+        return int(used), int(total or budget)
+
+    def _context_signature(self):
+        h = hashlib.md5()
+        for item in self.history:
+            h.update(str(item.get("role", "")).encode("utf-8", "replace"))
+            h.update(b"\0")
+            h.update(str(item.get("content", "")).encode("utf-8", "replace"))
+            h.update(b"\0")
+        budget = int(getattr(self.engine, "n_ctx", 0) or 0)
+        if not budget:
+            try:
+                budget = int(round(self.slider_vars["n_ctx"].get()))
+            except Exception:
+                budget = 0
+        sig = (
+            str(getattr(self.engine, "model_filename", "") or ""),
+            int(budget),
+            len(self.history),
+            h.hexdigest(),
         )
-        return used, budget
+        return sig, budget
+
+    def _schedule_context_refresh(self, force=False):
+        """Queue a background token count; never block the Tk thread."""
+        if not hasattr(self, "_ctx_rev"):
+            return
+        with self._ctx_state_lock:
+            if self._ctx_worker_running:
+                self._ctx_pending = True
+                return
+            sig, budget = self._context_signature()
+            if not force and sig == self._ctx_sig and self._ctx_total:
+                return
+            self._ctx_sig = sig
+            self._ctx_pending = False
+            history = list(self.history)
+            if not self.model_loaded or self.engine.llm is None:
+                used = sum(
+                    max(1, len(str(item.get("content", "") or "")) // 4)
+                    for item in history
+                    if item.get("content")
+                )
+                self._ctx_used = int(used)
+                self._ctx_total = int(budget)
+                self._oled_set_metrics()
+                return
+            texts = [str(item.get("content", "") or "") for item in history]
+            self._ctx_rev += 1
+            rev = self._ctx_rev
+            self._ctx_worker_running = True
+        threading.Thread(
+            target=self._context_usage_worker,
+            args=(texts, budget, sig, rev),
+            daemon=True,
+        ).start()
+
+    def _context_usage_worker(self, texts, budget, sig, rev):
+        used = None
+        try:
+            with self._engine_lock:
+                if self.engine.llm is not None:
+                    used = sum(self.engine.count_tokens(t) for t in texts if t)
+                else:
+                    used = sum(
+                        max(1, len(str(t or "")) // 4) for t in texts if t
+                    )
+        except Exception:
+            used = None
+        with self._ctx_state_lock:
+            if rev == self._ctx_rev:
+                self._ctx_worker_running = False
+        if used is not None:
+            try:
+                self.q.put(("ctx_usage", (int(used), int(budget), sig, rev)))
+            except Exception:
+                pass
 
     def on_cpsai_snapshot(self):
         """Writes a Markdown diagnostic snapshot next to app.py."""
@@ -2794,9 +2920,7 @@ class App(ctk.CTk):
             kv_text = "Q8_0: type_k=8, type_v=8 (при несовместимости — дефолт)"
         else:
             flash_text = "включён" if flash else "выключен (фолбэк)"
-            kv_text = (
-                f"Q8_0 (type_k={kv}, type_v={kv})" if kv else "дефолтный (фолбэк)"
-            )
+            kv_text = str(kv) if kv else "дефолтный (фолбэк)"
 
         chunks_match = re.search(r"(\d+)", self.rag_info.cget("text"))
         chunks = (
@@ -2846,10 +2970,6 @@ class App(ctk.CTk):
                     else []
                 )
                 active_tools = ", ".join(tools) if tools else "нет"
-                # edit_file is a YELLOW tool available alongside write_file;
-                # surface it in the snapshot whenever file writing is enabled.
-                if "write_file" in tools and "edit_file" not in tools:
-                    active_tools = (active_tools + ", edit_file") if tools else "edit_file"
                 active_skills = ", ".join(skills) if skills else "нет"
                 active_hooks = ", ".join(hooks) if hooks else "нет"
             except Exception:
@@ -2859,9 +2979,16 @@ class App(ctk.CTk):
             str(p.get("name")) for p in self.profiles if isinstance(p, dict)
         )
 
-        # -- Песочница: файлы в workspace и бэкапы --
+        # -- Песочница: файлы в активной рабочей папке и бэкапы --
         files_list: list[str] = []
-        _ws_dir = BASE_DIR / "workspace"
+        try:
+            _ws_raw = self.agent_tab.get_active_workspace() or (BASE_DIR / "workspace")
+            _ws_dir = Path(_ws_raw).expanduser()
+            if not _ws_dir.is_absolute():
+                _ws_dir = BASE_DIR / _ws_dir
+            _ws_dir = _ws_dir.resolve()
+        except Exception:
+            _ws_dir = (BASE_DIR / "workspace").resolve()
         if _ws_dir.is_dir():
             for _p in sorted(_ws_dir.rglob("*")):
                 if _p.is_file():
@@ -2933,6 +3060,7 @@ class App(ctk.CTk):
             f"- **Available profiles:** {available_profiles}",
             "",
             "## Песочница (workspace)",
+            f"- **Workspace:** {_ws_dir}",
             f"- **Files:** {files_text}",
             f"- **Backups count:** {backups_count}",
             "",
@@ -3192,6 +3320,7 @@ class App(ctk.CTk):
             self.last_assistant_text = ""
         self._refresh_chat_scrollregion()
         self._scroll_bottom(force=True)
+        self._schedule_context_refresh(force=True)
 
     def _open_session(self, session_id):
         if self._busy():
@@ -4167,6 +4296,27 @@ class App(ctk.CTk):
             self.q.put(("gen_error", str(exc)))
 
     # -- pipeline (Maker / Checker) -----------------------------------------
+    def _resolve_profile_model(self, profile: dict) -> str:
+        """Resolve a profile's model to an available .gguf filename."""
+        raw = str(profile.get("model") or "").strip()
+        if raw:
+            candidate = Path(raw).expanduser()
+            if candidate.is_absolute():
+                try:
+                    if candidate.is_file():
+                        return str(candidate)
+                except OSError:
+                    pass
+            elif candidate.name in self.models:
+                return candidate.name
+            else:
+                try:
+                    if (MODELS_DIR / candidate).is_file():
+                        return candidate.as_posix()
+                except OSError:
+                    pass
+        return self.models[0] if self.models else ""
+
     def _pipeline_switch_profile(self, profile_name: str) -> bool:
         """Unload current GGUF and load target profile's GGUF under existing locks.
 
@@ -4182,10 +4332,15 @@ class App(ctk.CTk):
         with self._engine_lock:
             try:
                 profile = self._profile(profile_name)
-                target_model = str(profile.get("model") or "")
+                target_model = self._resolve_profile_model(profile)
+                if not target_model:
+                    raise RuntimeError("в папке Models AI нет ни одного .gguf файла")
                 current_model = str(self.engine.model_filename or "")
                 model_loaded = self.engine.llm is not None
-                target_ready = bool(target_model) and current_model == target_model
+                target_ready = bool(target_model) and (
+                    current_model == target_model
+                    or current_model == Path(target_model).name
+                )
 
                 if model_loaded and target_ready:
                     # Engine already holds exactly the target profile's GGUF:
@@ -4196,11 +4351,15 @@ class App(ctk.CTk):
                 if model_loaded:
                     self.engine.unload_model()
 
-                model_path = str(profile.get("model") or "")
+                model_path = target_model
                 n_ctx = int(profile.get("n_ctx") or 4096)
-                lora_path = str(profile.get("lora") or "")
+                lora_path = str(profile.get("lora") or "").strip()
                 lora_scale = float(profile.get("lora_scale") or 1.0)
-                n_gpu_layers = int(profile.get("n_gpu_layers") or -1)
+                raw_layers = profile.get("n_gpu_layers")
+                if raw_layers is None or raw_layers == "":
+                    n_gpu_layers = -1
+                else:
+                    n_gpu_layers = int(raw_layers)
                 if n_gpu_layers < 0:
                     n_gpu_layers = 100
                 n_gpu_layers = min(n_gpu_layers, 100)
@@ -5197,6 +5356,16 @@ class App(ctk.CTk):
                     self._set_status("AGENT WAIT: нужно разрешение")
                     self._add_approval_bar(tool_name, preview)
 
+                elif kind == "ctx_usage":
+                    used, budget, sig, rev = data
+                    if rev == self._ctx_rev and sig == self._ctx_sig:
+                        self._ctx_used = int(used)
+                        if budget:
+                            self._ctx_total = int(budget)
+                        self._oled_set_metrics()
+                    if self._ctx_pending and not self._ctx_worker_running:
+                        self._schedule_context_refresh()
+
                 elif kind == "stats":
                     if self._stream_session_id != self.current_session:
                         continue
@@ -5233,6 +5402,9 @@ class App(ctk.CTk):
                         f"\nn_ctx={self.engine.n_ctx}, GPU-слоёв={self.engine.n_gpu_layers}"
                     )
                     self._set_status(self._loaded_text)
+                    self._ctx_sig = None
+                    self._ctx_pending = False
+                    self._schedule_context_refresh(force=True)
 
                 elif kind == "model_error":
                     self.last_error = f"Загрузка модели: {data}"
@@ -5249,9 +5421,13 @@ class App(ctk.CTk):
                     self.last_rate = None
                     self.last_error = ""
                     self._ctx_used = 0
+                    self._ctx_total = 0
+                    self._ctx_sig = None
+                    self._ctx_pending = False
                     self._loaded_text = "Модель не загружена"
                     self._refresh_controls()
                     self._set_status("Модель выгружена — VRAM освобождена")
+                    self._schedule_context_refresh(force=True)
 
                 elif kind == "model_unload_error":
                     self.last_error = f"Выгрузка модели: {data}"

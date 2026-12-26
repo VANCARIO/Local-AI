@@ -8,9 +8,15 @@ error instead of a silent console traceback.
 import os
 import re
 import gc
+import sys
 import json
+import threading
+from collections import OrderedDict
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_DIR = os.path.join(BASE_DIR, "Models AI")
 
 # Filled by ensure_llama_cpp() on first use.
@@ -50,6 +56,13 @@ class AIEngine:
         path = config_path
         if not os.path.isabs(path):
             path = os.path.join(BASE_DIR, path)
+        if not os.path.exists(path):
+            # PyInstaller one-dir builds may keep bundled data in _internal.
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                alt = os.path.join(meipass, os.path.basename(config_path))
+                if os.path.exists(alt):
+                    path = alt
         with open(path, "r", encoding="utf-8") as f:
             self.config = json.load(f)
         self.llm = None
@@ -59,6 +72,11 @@ class AIEngine:
         self.n_ctx = int(self.config.get("n_ctx", 4096))
         self.n_gpu_layers = int(self.config.get("n_gpu_layers", -1))
         self.n_threads = None
+        self.flash_attn_active = False
+        self.kv_cache_type = None
+        self._token_cache = OrderedDict()
+        self._token_cache_limit = 512
+        self._token_cache_lock = threading.RLock()
 
     # -- lifecycle ----------------------------------------------------------
     def _reset_state(self):
@@ -69,6 +87,11 @@ class AIEngine:
         self.n_ctx = int(self.config.get("n_ctx", 4096))
         self.n_gpu_layers = int(self.config.get("n_gpu_layers", -1))
         self.n_threads = None
+        self.flash_attn_active = False
+        self.kv_cache_type = None
+        cache = getattr(self, "_token_cache", None)
+        if cache is not None:
+            cache.clear()
 
     def load_model(self, model_filename, n_ctx=None, lora_path=None, lora_scale=1.0,
                    n_gpu_layers=None, n_threads=None):
@@ -119,6 +142,8 @@ class AIEngine:
         fast_kwargs = dict(kwargs, flash_attn=True, type_k=8, type_v=8)
         try:
             self.llm = Llama(**fast_kwargs)
+            self.flash_attn_active = True
+            self.kv_cache_type = "Q8_0 (type_k=8, type_v=8)"
         except Exception as exc:
             print(
                 "Flash Attention / 8-bit KV cache недоступны "
@@ -135,6 +160,8 @@ class AIEngine:
                 self._reset_state()
                 _free_backend()
                 raise
+            self.flash_attn_active = False
+            self.kv_cache_type = None
 
         self.model_filename = model_filename
         self.lora_path = str(lora_path) if lora_path else None
@@ -155,15 +182,33 @@ class AIEngine:
 
     # -- inference ----------------------------------------------------------
     def count_tokens(self, text):
-        """Приблизительное число токенов (точно, если модель загружена)."""
+        """Приблизительное число токенов (точно, если модель загружена).
+
+        Результаты кэшируются (LRU), чтобы повторный подсчёт истории не
+        запускал токенизатор llama.cpp заново для каждого сообщения.
+        """
         if not text:
             return 0
+        cache = self._token_cache
+        lock = self._token_cache_lock
+        with lock:
+            cached = cache.get(text)
+            if cached is not None:
+                cache.move_to_end(text)
+                return cached
         if self.llm is None:
-            return max(1, len(text) // 4)
-        try:
-            return len(self.llm.tokenize(text.encode("utf-8"), add_bos=False))
-        except Exception:
-            return max(1, len(text) // 4)
+            value = max(1, len(text) // 4)
+        else:
+            try:
+                value = len(self.llm.tokenize(text.encode("utf-8"), add_bos=False))
+            except Exception:
+                value = max(1, len(text) // 4)
+        with lock:
+            cache[text] = value
+            cache.move_to_end(text)
+            while len(cache) > self._token_cache_limit:
+                cache.popitem(last=False)
+        return value
 
     def generate_stream_events(self, messages, max_tokens=1024, temperature=0.7,
                                top_p=0.95, top_k=40, repeat_penalty=1.1,

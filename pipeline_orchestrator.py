@@ -275,6 +275,9 @@ class PipelineOrchestrator:
         self.stop_event: threading.Event = stop_event
         self.ui_queue: "queue.Queue" = ui_queue
         self.max_revisions: int = max(0, int(max_revisions))
+        # Serializes model switches and agent steps across pipeline roles so
+        # a heavy model is fully unloaded before the next one is loaded.
+        self._vram_lock = threading.RLock()
 
         self.set_base_dir(self.base_dir)
 
@@ -330,7 +333,8 @@ class PipelineOrchestrator:
                 f"Unknown profile '{profile}' requested for {phase}."
             )
         self._log(f"[pipeline] Switching to profile '{profile}' ({phase})...")
-        ok = bool(self.switch_profile_fn(profile))
+        with self._vram_lock:
+            ok = bool(self.switch_profile_fn(profile))
         if not ok:
             raise PipelineAborted(
                 f"Failed to switch to profile '{profile}' during {phase}."
@@ -548,7 +552,8 @@ class PipelineOrchestrator:
         )
 
         self._log("[pipeline] Phase 1: requesting plan from Orchestrator...")
-        raw = self.run_agent_step_fn(prompt, self._rel(self.pipeline_dir))
+        with self._vram_lock:
+            raw = self.run_agent_step_fn(prompt, self._rel(self.pipeline_dir))
         self._check_stop("after Phase 1 agent call")
 
         # Try to extract and parse JSON plan
@@ -706,7 +711,8 @@ class PipelineOrchestrator:
                 maker_profile,
                 f"Step {step_num} Maker (attempt {revision + 1})",
             )
-            self.run_agent_step_fn(maker_prompt, self._rel(step_draft))
+            with self._vram_lock:
+                self.run_agent_step_fn(maker_prompt, self._rel(step_draft))
             self._check_stop(f"after Maker turn for step {step_num}")
             self._log(
                 f"[pipeline] Step {step_num}: draft tree after Maker:\n"
@@ -748,7 +754,8 @@ class PipelineOrchestrator:
                 "VERDICT: REJECTED: <concise reason>\n"
             )
             # Run Checker without tools — single direct generation
-            checker_out = self.run_agent_step_fn(checker_prompt, self._rel(step_draft), tools=None)
+            with self._vram_lock:
+                checker_out = self.run_agent_step_fn(checker_prompt, self._rel(step_draft), tools=None)
             self._check_stop(f"after Checker turn for step {step_num}")
 
             verdict, reason = parse_verdict(checker_out)
@@ -879,7 +886,8 @@ class PipelineOrchestrator:
         self._log(
             "[pipeline] Phase 4: asking Orchestrator to assemble final deliverable..."
         )
-        summary = self.run_agent_step_fn(prompt, self._rel(self.base_dir))
+        with self._vram_lock:
+            summary = self.run_agent_step_fn(prompt, self._rel(self.base_dir))
         self._check_stop("after Phase 4 agent call")
 
         self._log("[pipeline] Final assembly complete.")

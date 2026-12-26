@@ -104,7 +104,7 @@ class RAGSystem:
             return self._update_base(docs_dir)
 
     def _update_base(self, docs_dir):
-        """Полностью перечитывает папку и атомарно подменяет коллекцию."""
+        """Рекурсивно перечитывает папку и атомарно подменяет коллекцию."""
         self._require_collection()
         global pymupdf
         import pymupdf  # для PDF
@@ -113,15 +113,28 @@ class RAGSystem:
         ids = []
         metadatas = []
 
-        for filename in sorted(os.listdir(docs_dir)):
-            filepath = os.path.join(docs_dir, filename)
+        candidates = []
+        for root_dir, dirnames, filenames in os.walk(docs_dir):
+            dirnames[:] = sorted(
+                d for d in dirnames if not d.startswith(".") and d != "__pycache__"
+            )
+            for filename in sorted(filenames):
+                low = filename.lower()
+                if low.startswith(".") or low.endswith((".bak", ".tmp")):
+                    continue
+                if not low.endswith((".txt", ".md", ".pdf")):
+                    continue
+                filepath = os.path.join(root_dir, filename)
+                rel = os.path.relpath(filepath, docs_dir).replace(os.sep, "/")
+                candidates.append((rel, filepath))
+        for rel, filepath in sorted(candidates, key=lambda item: item[0]):
             try:
-                if filename.lower().endswith((".txt", ".md")):
+                if rel.lower().endswith((".txt", ".md")):
                     with open(
                         filepath, "r", encoding="utf-8", errors="replace"
                     ) as f:
                         raw = f.read()
-                elif filename.lower().endswith(".pdf"):
+                elif rel.lower().endswith(".pdf"):
                     doc = pymupdf.open(filepath)
                     try:
                         raw = chr(12).join(page.get_text() for page in doc)
@@ -130,13 +143,13 @@ class RAGSystem:
                 else:
                     continue
             except Exception as exc:
-                print(f"RAG: пропущен файл {filename}: {exc}")
+                print(f"RAG: пропущен файл {rel}: {exc}")
                 continue
 
             for index, chunk in enumerate(self._split_text(raw)):
                 texts.append("passage: " + chunk)
-                ids.append(f"{filename}_{index}")
-                metadatas.append({"source": filename, "chunk": index})
+                ids.append(f"{rel}::{index}")
+                metadatas.append({"source": rel, "chunk": index})
 
         # Nothing to index: keep the old collection intact.
         if not texts:

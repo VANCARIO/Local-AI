@@ -1,5 +1,49 @@
 # HANDOFF — Local AI Assistant (F:\LOCAL AI)
 
+## 2026-12-26 — Подготовка релиза: P1, RAG, универсальный шаблон, e2e
+
+### Done
+- **Бэкап и git-база:** `backups\backup-20261226-pre-release.zip` (исходники, bat, md, json, Docs, workspace, старая `chat_history.db` через sqlite backup API; внутри сохранён старый локальный `profiles.json`). `.gitignore` расширен (GGUF/LoRA/venv/chroma_db/backups/workspace/БД/логи/dist/build), добавлены `.gitkeep` в `Models AI/`, `LoRA/`, `Docs/`, `backups/`. Исходный снимок закоммичен как `316e9a7`; исправлено владение `.git` (было у Administrators).
+- **P1 в коде:**
+  - `app.py`: SQLite WAL + `synchronous=NORMAL` + `busy_timeout=5000` + индекс `idx_messages_session_id`; убрано токенизирование истории на UI-потоке — `_context_usage()` берёт кэш/оценку, фоновый `_context_usage_worker` считает под `_engine_lock` и шлёт `ctx_usage` через очередь; `_on_agent_tab_change` сразу синхронизирует галочки в in-memory профиль; относительные `workspaces`/`active_workspace` разрешаются от `BASE_DIR`; frozen-aware `BASE_DIR`; `_resolve_profile_model()` и исправленный `n_gpu_layers=0` в `_pipeline_switch_profile`; CpsAI-снимок теперь берёт файлы/бэкапы активной рабочей папки (а не жёстко `BASE_DIR/workspace`) и пишет строку `**Workspace:**`.
+  - `engine.py`: LRU-кэш `count_tokens` (очистка при load/reset), `flash_attn_active`/`kv_cache_type` для CpsAI, frozen-aware `BASE_DIR` и fallback конфига из `sys._MEIPASS`.
+  - `agent_ui.py`: добавлен `edit_file` в жёлтые инструменты (итого 7), убран жёсткий дефолт `Qwen3-30B-A3B` для Дирижёра, относительные пути рабочих папок от `base_dir`.
+  - `pipeline_orchestrator.py`: `_vram_lock = RLock()` вокруг `switch_profile_fn` и всех 4 вызовов `run_agent_step_fn`.
+  - `rag.py`: `_update_base` рекурсивно обходит `Docs/` (`.txt/.md/.pdf`, пропуск скрытых/`__pycache__`/`.bak/.tmp`, `source` = относительный POSIX-путь, id `rel::index`).
+  - `safety_guard.py`: frozen-aware `BASE_DIR`.
+- **`profiles.json` — универсальный шаблон:** `Чат`, `Агент`, `Пайплайн`; у всех `model=""` (авто-первая `.gguf` из `Models AI/`), `n_ctx=8192`, `n_gpu_layers=-1`, `workspace="workspace"`, коллекция `knowledge_base`, RAG вкл., хуки `py_syntax_check`; `Агент` — все 7 инструментов; `Пайплайн` — роли `Чат`/`Агент`/`Чат`, `max_revisions=2`. Чистая заготовка сохранена в `%TEMP%\opencode\profiles_template_clean.json`.
+- **RAG-база:** `Docs/` проиндексированы в рабочую `chroma_db`, коллекция `knowledge_base`: 100 фрагментов из 7 файлов (recursive). `chroma_db/` в git игнорируется.
+- **Скрипты:** `START_AI_MODEL.bat` (проверка venv, setlocal), `BUILD_EXE.bat` (setlocal, копирует `config.json`/`profiles.json` и создаёт `workspace` в `dist\LocalAI`), `build_llama.bat` (vswhere + fallback пути VS, относительный venv, `CUDA_ARCH` по умолчанию 75, версия в pip осталась 0.3.20 из исходного скрипта).
+- **Документация:** `README.md` переписан двуязычно (EN/RU) под текущую архитектуру; `REPO_METADATA.md` (Description + Topics: local-llm, llama-cpp, rag, ai-agent, customtkinter, windows, offline-ai, chromadb + команды gh); `Docs/screenshots/README.md` со списком будущих скриншотов.
+- **Проверки:** `py_compile` всех 8 модулей — OK. Temp-тесты: WAL/индекс, LRU-кэш токенов, рекурсивный RAG (23 с) — PASS. Живой e2e в реальном `App.mainloop()` на 7B: **17/17 PASS** (шаблон/воркспейс/модель, загрузка 7B 2.6 с, чат «4», RAG с источниками, агент `read_file` → «КВАНТ-7788», конвейер `hello.txt`/плана/`approved`/лога, фоновый счётчик контекста, снимок CpsAI 1631 символ без `count_tokens` на MainThread, чистое закрытие). Более ранние живые тесты: 7B/30B чат, пайплайн 7B (13 с) и 30B→7B→30B (44 с).
+
+### Next
+- Закоммитить изменения релиза (на момент записи коммит ещё не сделан) и при желании создать GitHub-репозиторий по `REPO_METADATA.md` (не создавался).
+- EXE **не собирался**: спросить у VANCAR «собирать exe? да/нет»; после «да» прогнать `BUILD_EXE.bat` и проверить `dist\LocalAI\LocalAI.exe`.
+- Добавить реальные скриншоты в `Docs/screenshots/` по списку и при желании вставить их в README.
+- Опционально из старых P1: отмена/лимит компактификации истории (3.9) — в этой итерации не делалось.
+
+### Do not touch
+- `config.json` (значения не менялись), публичные сигнатуры `AIEngine`, `RAGSystem`, `AgentLoop`, `ToolExecutor`.
+- Рабочее колесо `llama-cpp-python 0.3.35` в venv — не пересобирать/не понижать.
+- Пользовательские модели, `Docs`, `workspace`, `chat_history.db`, `chroma_db` (кроме явно запрошенной индексации).
+- Не строить EXE без явного «да»; не добавлять сетевые вызовы в рантайм приложения.
+
+### Build & run
+- Запуск из Python: `START_AI_MODEL.bat` (venv: `F:\LOCAL AI\venv\Scripts\python.exe`, Python 3.11).
+- Проверка синтаксиса: `venv\Scripts\python.exe -m py_compile app.py engine.py rag.py agent_loop.py agent_tools.py agent_ui.py safety_guard.py pipeline_orchestrator.py` с `PYTHONPYCACHEPREFIX=%TEMP%\opencode\aipyc`.
+- EXE: `BUILD_EXE.bat` (не запускался).
+- Сборка колёс llama.cpp: `build_llama.bat` (не запускалась; не трогать рабочее колесо).
+
+### Known pitfalls
+- Запущенный GUI держит профили в памяти и при закрытии перезаписывает `profiles.json` (абсолютные пути/выбранная модель). После любых живых тестов восстанавливать чистый шаблон из `%TEMP%\opencode\profiles_template_clean.json` (или `git checkout -- profiles.json` после коммита). Не запускать второй GUI при открытом первом.
+- 30B на 8 ГБ VRAM впритык: нужны `n_ctx=6144`, `n_gpu_layers=20` (пик ~7.9/8 ГБ); шаблон с `n_ctx=8192`, `-1` рассчитан на разумный выбор пользователя/карту побольше.
+- Первая инициализация RAG (~9–55 с в зависимости от кэша) требует локального кэша HF `intfloat/multilingual-e5-small`.
+- В GUI-режиме агента жёлтые инструменты требуют подтверждения в панели; в конвейере `_pipeline_run_agent_step` ставит `auto_approve_yellow=True`.
+- Тестовый harness для Tk должен работать через `app.mainloop()` + `after()`; ручной `update()` + `sleep` даёт `main thread is not in main loop` из рабочих потоков.
+- `chat_history.db-wal/-shm` и `chroma_db/` игнорируются git; не коммитить.
+
+
 ## CURRENT STATE
 P0-правки по `AUDIT_REPORT.md` применены (02.12.2026). `app.py`, `engine.py`, `rag.py`
 проходят `py_compile`; модули импортируются без `llama_cpp` (ленивый импорт).
@@ -324,7 +368,7 @@ pipeline_orchestrator.py, agent_tools.py).
 ## Done (P0 по аудиту)
 - **engine.py (3.1, 3.7, 4.3):** `del self.llm` больше нет; `self.llm` всегда `None`
   при сбое; `_reset_state()` сбрасывает `model_filename`, `lora_path`, `lora_scale`,
-  `n_ctx`, `n_gpu_layers`, `n_threads` при ошибке и в `unload_model()`. �?мпорт
+  `n_ctx`, `n_gpu_layers`, `n_threads` при ошибке и в `unload_model()`. Импорт
   `llama_cpp` ленивый (`ensure_llama_cpp()`), `llama_backend_free` опционален.
   Путь модели — от `BASE_DIR`, не от cwd. Чанки без `choices`/`delta` пропускаются.
   `response.close()` в `finally`. Regex ` ```(?:python|py)\s*\r?\n(.*?)``` `,
@@ -388,7 +432,7 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
   влезть; безопасный старт — `n_ctx=4096`, `n_gpu_layers=30-35`.
 - `chat_history.db` и `chroma_db` создаются в корне проекта.
 - `profiles.json` перезаписывается при смене/сохранении профиля и при закрытии.
-- �?мена коллекций Chroma — 3–512 символов из `[a-zA-Z0-9._-]` (на практике строчные).
+- Имена коллекций Chroma — 3–512 символов из `[a-zA-Z0-9._-]` (на практике строчные).
 - LoRA подходит только к своей базовой модели, активен один адаптер.
 - `check_gpu.py` печатает эмодзи: запускать с `$env:PYTHONIOENCODING="utf-8"`.
 
@@ -415,7 +459,7 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
 
 ## 2026-12-02 — документация
 
-- Создан `README.md` (актуальное состояние, архитектура, установка, конфиг, запуск, ограничения) и `AGENTS.md` (жёсткие инварианты для �?�?-агентов: ленивый llama_cpp, stop_event/approval_event, sandbox, _busy, только через очередь, без EXE без спроса).
+- Создан `README.md` (актуальное состояние, архитектура, установка, конфиг, запуск, ограничения) и `AGENTS.md` (жёсткие инварианты для ИИ-агентов: ленивый llama_cpp, stop_event/approval_event, sandbox, _busy, только через очередь, без EXE без спроса).
 - Факты проверены по коду: config.json, ключи profiles.json (список профилей, 6 штук, active=DeepSeek R1), схема chat_history.db (sessions/messages), версии пакетов, hotkeys, _poll_queue 60 мс.
 - Git-репозитория в F:\LOCAL AI нет, поэтому коммит не делался.
 - README правка: убрал перечисление профилей по именам (это user data, дрейфует) — теперь «multiple named profiles ... current set lives in profiles.json». Версии пакетов помечены как проверенные на 2026-12-02, `config.json` — как пример. AGENTS.md проверен: конкретных инстанциаций user data нет.
@@ -452,7 +496,7 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
 
 - Guard A: если модели нет (`engine.llm is None`) — выгрузка пропускается, загрузка целевого
   профиля идёт сразу (чистый старт).
-- Guard B: если целевой профиль уже активен (`profile["name"] == self.active`) �? модель
+- Guard B: если целевой профиль уже активен (`profile["name"] == self.active`) и модель
   загружена — `return True` без unload/reload (no-op success).
 - `unload_model()` теперь только при `model_loaded`.
 - Verified: `py_compile app.py` OK; `import app` без `llama_cpp` OK.

@@ -38,6 +38,7 @@ TOOLS_GREEN = (
 )
 TOOLS_YELLOW = (
     ("write_file", "Запись файлов"),
+    ("edit_file", "Редактирование файлов"),
     ("delete_file", "Удаление файлов"),
     ("run_python", "Запуск Python"),
 )
@@ -356,6 +357,13 @@ class AgentTabBuilder:
     def _default_workspace(self) -> str:
         return str((self.base_dir / "workspace").resolve())
 
+    def _resolve_workspace_path(self, path: str) -> str:
+        """Resolve absolute paths as-is; relative paths against the app base dir."""
+        candidate = Path(str(path)).expanduser()
+        if not candidate.is_absolute():
+            candidate = self.base_dir / candidate
+        return str(candidate.resolve())
+
     def get_workspaces(self) -> list[str]:
         return list(self.workspace_paths)
 
@@ -364,7 +372,7 @@ class AgentTabBuilder:
 
     def add_workspace(self, path: str) -> bool:
         try:
-            resolved = str(Path(path).expanduser().resolve())
+            resolved = self._resolve_workspace_path(path)
         except OSError:
             return False
         if not Path(resolved).is_dir():
@@ -378,7 +386,7 @@ class AgentTabBuilder:
 
     def remove_workspace(self, path: str) -> bool:
         try:
-            resolved = str(Path(path).expanduser().resolve())
+            resolved = self._resolve_workspace_path(path)
         except OSError:
             resolved = str(path)
         if resolved not in self.workspace_paths:
@@ -396,7 +404,7 @@ class AgentTabBuilder:
 
     def activate_workspace(self, path: str) -> bool:
         try:
-            resolved = str(Path(path).expanduser().resolve())
+            resolved = self._resolve_workspace_path(path)
         except OSError:
             resolved = str(path)
         if resolved not in self.workspace_paths:
@@ -678,12 +686,9 @@ class AgentTabBuilder:
             if current and current not in names:
                 var.set("")
 
-        # Default the Orchestrator to "Qwen3-30B-A3B" when present and unset.
+        # Default the Orchestrator to the first available profile when unset.
         if not self.var_orchestrator_profile.get() and names:
-            preferred = "Qwen3-30B-A3B"
-            self.var_orchestrator_profile.set(
-                preferred if preferred in names else names[0]
-            )
+            self.var_orchestrator_profile.set(names[0])
 
     # ------------------------------------------------------------------
     # Скиллы
@@ -802,7 +807,7 @@ class AgentTabBuilder:
                 if not isinstance(item, str) or not item.strip():
                     continue
                 try:
-                    resolved = str(Path(item).expanduser().resolve())
+                    resolved = self._resolve_workspace_path(item)
                 except OSError:
                     continue
                 if resolved not in paths:
@@ -816,7 +821,7 @@ class AgentTabBuilder:
         if not isinstance(active, str):
             active = ""
         try:
-            active = str(Path(active).expanduser().resolve()) if active else ""
+            active = self._resolve_workspace_path(active) if active else ""
         except OSError:
             active = ""
         self.active_workspace = active if active in paths else paths[0]
@@ -857,13 +862,7 @@ class AgentTabBuilder:
             names = [
                 str(c) for c in (self.orchestrator_combo.cget("values") or [])
             ]
-            preferred = "Qwen3-30B-A3B"
-            if preferred in names:
-                orch = preferred
-            elif names:
-                orch = names[0]
-            else:
-                orch = ""
+            orch = names[0] if names else ""
         self.var_orchestrator_profile.set(orch)
 
         try:

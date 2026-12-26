@@ -20,6 +20,7 @@ The module has no third-party dependencies and no import-time side effects.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 __all__ = [
@@ -44,7 +45,11 @@ __all__ = [
     "SafetyGuard",
 ]
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent
+)
 WORKSPACE_DIR = BASE_DIR / "workspace"
 
 PERMISSION_GREEN = "GREEN"

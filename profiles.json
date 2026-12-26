@@ -1,125 +1,129 @@
 {
-  "active": "Qwen3-30B-A3B",
+  "active": "Чат",
   "profiles": [
     {
-      "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "name": "Чат",
+      "model": "",
       "lora": "",
       "lora_scale": 1.0,
-      "n_ctx": 6144,
+      "n_ctx": 8192,
       "n_gpu_layers": -1,
       "n_threads": 8,
-      "temperature": 0.3,
-      "top_p": 0.9,
+      "temperature": 0.5,
+      "top_p": 0.95,
       "top_k": 40,
-      "repeat_penalty": 1.05,
+      "repeat_penalty": 1.1,
       "max_tokens": 4096,
       "system_prompt": "Ты - локальный ИИ-помощник.",
       "docs_dir": "Docs",
-      "collection": "qwen_coder",
-      "rag_enabled": false,
+      "collection": "knowledge_base",
+      "rag_enabled": true,
       "rag_k": 2,
-      "disable_reasoning": true,
+      "disable_reasoning": false,
       "agent_mode": false,
       "enabled_tools": [
         "list_dir",
         "read_file"
       ],
-      "name": "Qwen Coder",
-      "workspaces": [
-        "F:\\LOCAL AI\\workspace"
-      ],
-      "active_workspace": "F:\\LOCAL AI\\workspace",
       "enabled_skills": [],
       "enabled_hooks": [
         "py_syntax_check"
       ],
       "pipeline_mode": false,
-      "orchestrator_profile": "Qwen3-30B-A3B",
-      "maker_profile": "",
-      "checker_profile": "Qwen3-30B-A3B",
-      "max_revisions": 2
+      "orchestrator_profile": "Чат",
+      "maker_profile": "Чат",
+      "checker_profile": "Чат",
+      "max_revisions": 2,
+      "workspaces": [
+        "workspace"
+      ],
+      "active_workspace": "workspace"
     },
     {
-      "model": "Qwen3.5-9B-Q4_K_M.gguf",
+      "name": "Агент",
+      "model": "",
       "lora": "",
       "lora_scale": 1.0,
-      "n_ctx": 6144,
+      "n_ctx": 8192,
       "n_gpu_layers": -1,
       "n_threads": 8,
-      "temperature": 0.25,
-      "top_p": 0.9,
+      "temperature": 0.3,
+      "top_p": 0.95,
       "top_k": 40,
-      "repeat_penalty": 1.05,
-      "max_tokens": 2048,
+      "repeat_penalty": 1.1,
+      "max_tokens": 4096,
       "system_prompt": "Ты - локальный ИИ-помощник.",
       "docs_dir": "Docs",
-      "collection": "qwen_3_5",
-      "rag_enabled": false,
+      "collection": "knowledge_base",
+      "rag_enabled": true,
       "rag_k": 2,
-      "disable_reasoning": true,
-      "agent_mode": false,
-      "enabled_tools": [
-        "list_dir",
-        "read_file"
-      ],
-      "name": "Qwen 3.5",
-      "workspaces": [
-        "F:\\LOCAL AI\\workspace"
-      ],
-      "active_workspace": "F:\\LOCAL AI\\workspace",
-      "enabled_skills": [],
-      "enabled_hooks": [
-        "py_syntax_check"
-      ],
-      "pipeline_mode": false,
-      "orchestrator_profile": "Qwen3-30B-A3B",
-      "maker_profile": "Qwen Coder",
-      "checker_profile": "Qwen3-30B-A3B",
-      "max_revisions": 2
-    },
-    {
-      "model": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
-      "lora": "",
-      "lora_scale": 1.0,
-      "n_ctx": 6144,
-      "n_gpu_layers": 20,
-      "n_threads": 8,
-      "temperature": 0.25,
-      "top_p": 0.9,
-      "top_k": 40,
-      "repeat_penalty": 1.05,
-      "max_tokens": 2048,
-      "system_prompt": "Ты - локальный ИИ-помощник.",
-      "docs_dir": "Docs",
-      "collection": "qwen3_30b_a3b",
-      "rag_enabled": false,
-      "rag_k": 2,
-      "disable_reasoning": true,
+      "disable_reasoning": false,
       "agent_mode": true,
       "enabled_tools": [
         "list_dir",
         "read_file",
         "search_text",
         "write_file",
+        "edit_file",
+        "delete_file",
         "run_python"
       ],
-      "name": "Qwen3-30B-A3B",
+      "enabled_skills": [],
+      "enabled_hooks": [
+        "py_syntax_check"
+      ],
+      "pipeline_mode": false,
+      "orchestrator_profile": "Чат",
+      "maker_profile": "Чат",
+      "checker_profile": "Чат",
+      "max_revisions": 2,
       "workspaces": [
-        "F:\\LOCAL AI\\workspace"
+        "workspace"
       ],
-      "active_workspace": "F:\\LOCAL AI\\workspace",
-      "enabled_skills": [
-        "file_analyst",
-        "python_script"
+      "active_workspace": "workspace"
+    },
+    {
+      "name": "Пайплайн",
+      "model": "",
+      "lora": "",
+      "lora_scale": 1.0,
+      "n_ctx": 8192,
+      "n_gpu_layers": -1,
+      "n_threads": 8,
+      "temperature": 0.3,
+      "top_p": 0.95,
+      "top_k": 40,
+      "repeat_penalty": 1.1,
+      "max_tokens": 4096,
+      "system_prompt": "Ты - локальный ИИ-помощник.",
+      "docs_dir": "Docs",
+      "collection": "knowledge_base",
+      "rag_enabled": true,
+      "rag_k": 2,
+      "disable_reasoning": false,
+      "agent_mode": true,
+      "enabled_tools": [
+        "list_dir",
+        "read_file",
+        "search_text",
+        "write_file",
+        "edit_file",
+        "delete_file",
+        "run_python"
       ],
+      "enabled_skills": [],
       "enabled_hooks": [
         "py_syntax_check"
       ],
       "pipeline_mode": true,
-      "orchestrator_profile": "Qwen3-30B-A3B",
-      "maker_profile": "Qwen Coder",
-      "checker_profile": "Qwen3-30B-A3B",
-      "max_revisions": 2
+      "orchestrator_profile": "Чат",
+      "maker_profile": "Агент",
+      "checker_profile": "Чат",
+      "max_revisions": 2,
+      "workspaces": [
+        "workspace"
+      ],
+      "active_workspace": "workspace"
     }
   ]
 }
