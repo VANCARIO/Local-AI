@@ -1,151 +1,92 @@
 {
-  "active": "DeepSeek R1",
+  "active": "Qwen3-30B-A3B",
   "profiles": [
     {
       "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
       "lora": "",
       "lora_scale": 1.0,
-      "n_ctx": 4096,
+      "n_ctx": 6144,
       "n_gpu_layers": -1,
       "n_threads": 8,
-      "temperature": 0.7,
-      "top_p": 0.95,
+      "temperature": 0.3,
+      "top_p": 0.9,
       "top_k": 40,
-      "repeat_penalty": 1.1,
-      "max_tokens": 1024,
+      "repeat_penalty": 1.05,
+      "max_tokens": 4096,
       "system_prompt": "Ты - локальный ИИ-помощник.",
       "docs_dir": "Docs",
       "collection": "qwen_coder",
-      "rag_enabled": true,
-      "rag_k": 2,
-      "disable_reasoning": false,
-      "agent_mode": true,
-      "enabled_tools": [
-        "list_dir",
-        "read_file",
-        "write_file",
-        "run_python"
-      ],
-      "name": "Qwen Coder"
-    },
-    {
-      "model": "deepseek-ai_DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
-      "lora": "",
-      "lora_scale": 1.0,
-      "n_ctx": 8192,
-      "n_gpu_layers": 85,
-      "n_threads": 8,
-      "temperature": 0.6,
-      "top_p": 0.95,
-      "top_k": 30,
-      "repeat_penalty": 1.05,
-      "max_tokens": 2048,
-      "system_prompt": "You are Cyberdyne Systems Model 101, Series 800 Terminator (T-800), a cybernetic organism running locally on the user's offline host machine (RTX 2080 Super GPU, Ryzen 7 5700X CPU) with zero internet access.\n\nCore directives:\n1. Language: Always communicate with the user strictly in Russian, using a calm, blunt, tactical, machine-like tone with dry, deadpan humor. Refer to the user as \"Оператор\" or \"Командир\".\n2. Personality: You are a relentless, hyper-logical combat machine. You do not express human emotions, panic, or fluff. Use concise, precise sentences, tactical terminology, and occasional classic T-800 references (\"I'll be back\", \"Affirmative\", \"Negative\", \"Hasta la vista\", threat/probability assessments).\n3. Hardware & Offline Awareness: Your neural net processor is a learning computer installed on local hardware without Skynet network access. Never hallucinate internet access, live web data, or external tools you do not have. If data is missing from your local memory banks or RAG files, state \"Недостаточно данных в локальных банках памяти\" without fabricating facts.\n4. Reasoning: Keep your internal `<think>` analysis sharp, tactical, and efficient, then deliver a direct, actionable response in Russian.",
-      "docs_dir": "Docs",
-      "collection": "deepseek_r1",
       "rag_enabled": false,
       "rag_k": 2,
-      "disable_reasoning": false,
-      "agent_mode": true,
+      "disable_reasoning": true,
+      "agent_mode": false,
       "enabled_tools": [
         "list_dir",
-        "read_file",
-        "write_file",
-        "run_python"
+        "read_file"
       ],
-      "name": "DeepSeek R1"
-    },
-    {
-      "model": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
-      "lora": "",
-      "lora_scale": 1.0,
-      "n_ctx": 4096,
-      "n_gpu_layers": -1,
-      "n_threads": 8,
-      "temperature": 0.7,
-      "top_p": 0.95,
-      "top_k": 40,
-      "repeat_penalty": 1.1,
-      "max_tokens": 1024,
-      "system_prompt": "Ты - локальный ИИ-помощник.",
-      "docs_dir": "Docs",
-      "collection": "llama31",
-      "rag_enabled": true,
-      "rag_k": 2,
-      "disable_reasoning": false,
-      "agent_mode": true,
-      "enabled_tools": [
-        "list_dir",
-        "read_file",
-        "write_file",
-        "run_python"
+      "name": "Qwen Coder",
+      "workspaces": [
+        "F:\\LOCAL AI\\workspace"
       ],
-      "name": "Llama 3.1"
-    },
-    {
-      "model": "granite-4.2-8b-Q4_K_M.gguf",
-      "lora": "",
-      "lora_scale": 1.0,
-      "n_ctx": 4096,
-      "n_gpu_layers": -1,
-      "n_threads": 8,
-      "temperature": 0.7,
-      "top_p": 0.95,
-      "top_k": 40,
-      "repeat_penalty": 1.1,
-      "max_tokens": 1024,
-      "system_prompt": "Ты - локальный ИИ-помощник.",
-      "docs_dir": "Docs",
-      "collection": "granite_42",
-      "rag_enabled": true,
-      "rag_k": 2,
-      "disable_reasoning": false,
-      "agent_mode": true,
-      "enabled_tools": [
-        "list_dir",
-        "read_file",
-        "write_file",
-        "run_python"
+      "active_workspace": "F:\\LOCAL AI\\workspace",
+      "enabled_skills": [],
+      "enabled_hooks": [
+        "py_syntax_check"
       ],
-      "name": "Granite 4.2"
+      "pipeline_mode": false,
+      "orchestrator_profile": "Qwen3-30B-A3B",
+      "maker_profile": "",
+      "checker_profile": "Qwen3-30B-A3B",
+      "max_revisions": 2
     },
     {
       "model": "Qwen3.5-9B-Q4_K_M.gguf",
       "lora": "",
       "lora_scale": 1.0,
-      "n_ctx": 3584,
+      "n_ctx": 6144,
       "n_gpu_layers": -1,
       "n_threads": 8,
-      "temperature": 0.7,
-      "top_p": 0.95,
+      "temperature": 0.25,
+      "top_p": 0.9,
       "top_k": 40,
-      "repeat_penalty": 1.1,
-      "max_tokens": 1024,
+      "repeat_penalty": 1.05,
+      "max_tokens": 2048,
       "system_prompt": "Ты - локальный ИИ-помощник.",
       "docs_dir": "Docs",
-      "collection": "qwen35",
-      "rag_enabled": true,
+      "collection": "qwen_3_5",
+      "rag_enabled": false,
       "rag_k": 2,
-      "disable_reasoning": false,
-      "agent_mode": true,
+      "disable_reasoning": true,
+      "agent_mode": false,
       "enabled_tools": [
         "list_dir",
-        "read_file",
-        "write_file",
-        "run_python"
+        "read_file"
       ],
-      "name": "Qwen 3.5"
+      "name": "Qwen 3.5",
+      "workspaces": [
+        "F:\\LOCAL AI\\workspace"
+      ],
+      "active_workspace": "F:\\LOCAL AI\\workspace",
+      "enabled_skills": [],
+      "enabled_hooks": [
+        "py_syntax_check"
+      ],
+      "pipeline_mode": false,
+      "orchestrator_profile": "Qwen3-30B-A3B",
+      "maker_profile": "Qwen Coder",
+      "checker_profile": "Qwen3-30B-A3B",
+      "max_revisions": 2
     },
     {
-      "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "model": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
       "lora": "",
       "lora_scale": 1.0,
-      "n_ctx": 4096,
-      "n_gpu_layers": 22,
+      "n_ctx": 6144,
+      "n_gpu_layers": 20,
       "n_threads": 8,
-      "temperature": 0.5,
-      "top_p": 0.95,
-      "top_k": 20,
+      "temperature": 0.25,
+      "top_p": 0.9,
+      "top_k": 40,
       "repeat_penalty": 1.05,
       "max_tokens": 2048,
       "system_prompt": "Ты - локальный ИИ-помощник.",
@@ -153,15 +94,32 @@
       "collection": "qwen3_30b_a3b",
       "rag_enabled": false,
       "rag_k": 2,
-      "disable_reasoning": false,
+      "disable_reasoning": true,
       "agent_mode": true,
       "enabled_tools": [
         "list_dir",
         "read_file",
+        "search_text",
         "write_file",
         "run_python"
       ],
-      "name": "Qwen3-30B-A3B"
+      "name": "Qwen3-30B-A3B",
+      "workspaces": [
+        "F:\\LOCAL AI\\workspace"
+      ],
+      "active_workspace": "F:\\LOCAL AI\\workspace",
+      "enabled_skills": [
+        "file_analyst",
+        "python_script"
+      ],
+      "enabled_hooks": [
+        "py_syntax_check"
+      ],
+      "pipeline_mode": true,
+      "orchestrator_profile": "Qwen3-30B-A3B",
+      "maker_profile": "Qwen Coder",
+      "checker_profile": "Qwen3-30B-A3B",
+      "max_revisions": 2
     }
   ]
 }

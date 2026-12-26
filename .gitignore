@@ -5,29 +5,40 @@ __pycache__/
 .venv/
 venv/
 
-# Local data and heavy artifacts
-Models AI/
+# Heavy models and local artifacts (keep only folder placeholders)
+Models AI/*
+!Models AI/.gitkeep
+LoRA/*
+!LoRA/.gitkeep
 Cpp/
 Datasets/
-LoRA/
 chroma_db/
-backups/
+backups/*
+!backups/.gitkeep
 workspace/
 dist/
 build/
 *.spec
+*.gguf
+*.bin
+*.safetensors
 
-# User data / runtime state
-chat_history.db
-chat_history.db-*
+# Databases, runtime state and logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.bak
 profiles.json.bak*
 startup_error.log
-*.log
-
-# Snapshots produced by the app
 Current program settings for AI.md.tmp
 
-# OS
+# Secrets / local environment
+.env
+.env.*
+
+# OS / editor junk
 Thumbs.db
 desktop.ini
 .DS_Store
+.superpowers/

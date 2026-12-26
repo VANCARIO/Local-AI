@@ -15,24 +15,24 @@ No Tkinter imports: safe to call from worker threads.
 
 from __future__ import annotations
 
+import ast
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import uuid
+import py_compile
 from pathlib import Path
+from datetime import datetime
 
 from safety_guard import (
     PERMISSION_RED,
     PERMISSION_YELLOW,
     SandboxViolation,
     SafetyGuard,
-    WORKSPACE_DIR,
-    ensure_workspace,
     is_forbidden_command,
     permission_for,
-    relative_to_workspace,
-    resolve_workspace_path,
     truncate_tool_output,
 )
 
@@ -112,6 +112,31 @@ TOOL_DEFINITIONS = {
             "required": ["path", "content"],
         },
     },
+    "edit_file": {
+        "permission": "YELLOW",
+        "description": (
+            "Surgically replace a unique snippet in an existing file. Prefer this "
+            "over write_file for targeted edits."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Workspace-relative file path.",
+                },
+                "old_text": {
+                    "type": "string",
+                    "description": "Exact existing snippet to replace (must be unique).",
+                },
+                "new_text": {
+                    "type": "string",
+                    "description": "Replacement text.",
+                },
+            },
+            "required": ["path", "old_text", "new_text"],
+        },
+    },
     "delete_file": {
         "permission": "YELLOW",
         "description": "Delete a single file from the workspace.",
@@ -128,13 +153,20 @@ TOOL_DEFINITIONS = {
     },
     "run_python": {
         "permission": "YELLOW",
-        "description": "Run a Python script inside the workspace (15s limit).",
+        "description": (
+            "Run Python inside the workspace (15s limit). Pass inline 'code', or "
+            "'path' to execute an existing .py file without re-sending its source."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "description": "Python source code."}
+                "code": {"type": "string", "description": "Python source code."},
+                "path": {
+                    "type": "string",
+                    "description": "Workspace-relative .py file to execute.",
+                },
             },
-            "required": ["code"],
+            "required": [],
         },
     },
 }
@@ -156,10 +188,10 @@ def _format_size(size: int) -> str:
 class ToolExecutor:
     """Stateful owner of tool schemas, handlers and the active subprocess."""
 
-    def __init__(self, engine=None, safety: SafetyGuard | None = None):
-        ensure_workspace()
+    def __init__(self, engine=None, safety: SafetyGuard | None = None, enabled_hooks: list[str] | None = None):
         self.engine = engine
         self.safety = safety or SafetyGuard(engine=engine)
+        self.enabled_hooks = enabled_hooks or []
         self.active_process: subprocess.Popen | None = None
         self._proc_lock = threading.Lock()
         self._handlers = {
@@ -167,6 +199,7 @@ class ToolExecutor:
             "read_file": self._read_file,
             "search_text": self._search_text,
             "write_file": self._write_file,
+            "edit_file": self._edit_file,
             "delete_file": self._delete_file,
             "run_python": self._run_python,
         }
@@ -176,6 +209,18 @@ class ToolExecutor:
         """Attach / replace the model engine used for token counting."""
         self.engine = engine
         self.safety.engine = engine
+
+    def set_enabled_hooks(self, hooks) -> None:
+        """Attach / replace the deterministic hooks list for this executor."""
+        self.enabled_hooks = list(hooks) if hooks is not None else []
+
+    def set_workspace(self, path: str | Path) -> Path:
+        """Point the sandbox at an existing folder and return its resolved path."""
+        resolved = Path(path).expanduser().resolve()
+        if not resolved.is_dir():
+            raise FileNotFoundError(f"Workspace folder not found: {resolved}")
+        self.safety.workspace = resolved
+        return resolved
 
     def permission(self, tool_name: str) -> str:
         return permission_for(tool_name)
@@ -270,10 +315,24 @@ class ToolExecutor:
 
     # -------------------------------------------------------------- helpers
     def _resolve(self, path: str | Path) -> Path:
-        return resolve_workspace_path(path)
+        return self.safety.resolve(path)
 
     def _label(self, path: Path) -> str:
-        return relative_to_workspace(path)
+        return self.safety.relative(path)
+
+    def _backup_file(self, target: Path) -> str | None:
+        """Copy an existing file into ``.agent_tmp/backup`` (best-effort)."""
+        if not target.exists() or not target.is_file():
+            return None
+        backup_dir = self.safety.workspace / ".agent_tmp" / "backup"
+        try:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_path = backup_dir / f"{target.name}_{ts}.bak"
+            shutil.copy2(target, backup_path)
+            return str(backup_path)
+        except Exception:
+            return None
 
     # --------------------------------------------------------------- tools
     def _list_dir(self, path: str = ".") -> str:
@@ -396,6 +455,12 @@ class ToolExecutor:
         label = self._label(target)
         if target.is_dir():
             return f"Error: '{label}' is a directory."
+
+        # "backup_on_write": copy existing file to backup before overwriting
+        if "backup_on_write" in self.enabled_hooks:
+            self._backup_file(target)
+
+        # Write the file
         payload = content if isinstance(content, str) else str(content)
         raw = payload.encode("utf-8")
         if len(raw) > MAX_WRITE_BYTES:
@@ -408,8 +473,81 @@ class ToolExecutor:
             target.write_bytes(raw)
         except OSError as exc:
             return f"Error: cannot write '{label}': {exc}"
+
         lines = payload.count("\n") + 1 if payload else 0
-        return f"OK: wrote {_format_size(len(raw))} to {label} ({lines} lines)."
+
+        # "py_syntax_check": compile .py files and capture warnings
+        result_parts = [f"OK: wrote {_format_size(len(raw))} to {label} ({lines} lines)."]
+        if "py_syntax_check" in self.enabled_hooks and target.suffix == ".py":
+            try:
+                py_compile.compile(str(target), doraise=True)
+                # py_compile compiles in-place; no output on success
+            except py_compile.PyCompileError as e:
+                result_parts.append(f"Syntax warning: {e}")
+
+        return " ".join(result_parts)
+
+    def _lint_python(self, target: Path) -> str | None:
+        """Run the Auto-Lint syntax check on a ``.py`` file. Returns warning text."""
+        if target.suffix != ".py":
+            return None
+        try:
+            py_compile.compile(str(target), doraise=True)
+            return None
+        except py_compile.PyCompileError as e:
+            return f"Syntax warning: {e}"
+
+    def _edit_file(self, path: str = "", old_text: str = "", new_text: str = "") -> str:
+        if not str(path or "").strip():
+            return "Error: 'path' is required."
+        if old_text is None or old_text == "":
+            return "Error: 'old_text' is required and must be non-empty."
+        target = self._resolve(path)
+        label = self._label(target)
+        if not target.exists():
+            return f"Error: File not found: {label}"
+        if target.is_dir():
+            return f"Error: '{label}' is a directory, not a file."
+        try:
+            data = target.read_bytes()
+        except OSError as exc:
+            return f"Error: cannot read '{label}': {exc}"
+        if b"\x00" in data[:8192]:
+            return f"Error: '{label}' looks like a binary file."
+        original = data.decode("utf-8", errors="replace")
+
+        occurrences = original.count(old_text)
+        if occurrences == 0:
+            return (
+                f"Error: 'old_text' not found in {label}. "
+                "Read the file and match the snippet exactly."
+            )
+        if occurrences > 1:
+            return (
+                f"Error: 'old_text' matches {occurrences} times in {label}; "
+                "it must be unique. Include more surrounding context."
+            )
+
+        # Auto-backup before modifying.
+        self._backup_file(target)
+
+        updated = original.replace(old_text, new_text, 1)
+        raw = updated.encode("utf-8")
+        if len(raw) > MAX_WRITE_BYTES:
+            return (
+                f"Error: Result too large ({_format_size(len(raw))}). "
+                f"Limit is {_format_size(MAX_WRITE_BYTES)}."
+            )
+        try:
+            target.write_bytes(raw)
+        except OSError as exc:
+            return f"Error: cannot write '{label}': {exc}"
+
+        parts = [f"OK: edited {label} (1 replacement)."]
+        warning = self._lint_python(target)
+        if warning:
+            parts.append(warning)
+        return " ".join(parts)
 
     def _delete_file(self, path: str = "") -> str:
         if not str(path or "").strip():
@@ -426,33 +564,66 @@ class ToolExecutor:
             return f"Error: cannot delete '{label}': {exc}"
         return f"OK: deleted {label}."
 
-    def _run_python(self, code: str = "") -> str:
-        source = code if isinstance(code, str) else str(code)
-        if not source.strip():
-            return "Error: 'code' is required."
+    def _run_python(self, code: str = "", path: str = "") -> str:
+        source = code if isinstance(code, str) else str(code or "")
+        source = source if source is not None else ""
+        script_path: Path | None = None
+        cleanup_script = False
+
+        path_text = str(path or "").strip()
+        if path_text:
+            # Execute an existing workspace .py file directly.
+            target = self._resolve(path_text)
+            label = self._label(target)
+            if not target.exists():
+                return f"Error: File not found: {label}"
+            if target.is_dir():
+                return f"Error: '{label}' is a directory, not a file."
+            try:
+                source = target.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                return f"Error: cannot read '{label}': {exc}"
+            script_path = target
+        elif not source.strip():
+            return "Error: 'code' or 'path' is required."
+
         forbidden = is_forbidden_command(source)
         if forbidden:
             return f"Error: Blocked by safety policy (forbidden command: {forbidden})."
 
-        tmp_dir = WORKSPACE_DIR / ".agent_tmp"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        script_path = tmp_dir / f"run_{uuid.uuid4().hex[:8]}.py"
+        # Validate syntax before launching: truncated code (max_tokens cutoff)
+        # must fail fast with a clear SyntaxError instead of running broken code.
+        try:
+            ast.parse(source)
+        except SyntaxError as exc:
+            location = ""
+            if exc.lineno is not None:
+                location = f" (line {exc.lineno}"
+                if exc.offset is not None:
+                    location += f", col {exc.offset}"
+                location += ")"
+            return f"Error: SyntaxError{location}: {exc.msg}"
+
+        tmp_dir = self.safety.workspace / ".agent_tmp"
+        if script_path is None:
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            script_path = tmp_dir / f"run_{uuid.uuid4().hex[:8]}.py"
+            cleanup_script = True
+            try:
+                script_path.write_text(source, encoding="utf-8")
+            except OSError as exc:
+                return f"Error: cannot prepare script: {exc}"
 
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         env.pop("PYTHONSTARTUP", None)
 
-        try:
-            script_path.write_text(source, encoding="utf-8")
-        except OSError as exc:
-            return f"Error: cannot prepare script: {exc}"
-
         proc = None
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-u", str(script_path)],
-                cwd=str(WORKSPACE_DIR),
+                cwd=str(self.safety.workspace),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -473,10 +644,11 @@ class ToolExecutor:
             with self._proc_lock:
                 if self.active_process is proc:
                     self.active_process = None
-            try:
-                script_path.unlink()
-            except OSError:
-                pass
+            if cleanup_script:
+                try:
+                    script_path.unlink()
+                except OSError:
+                    pass
 
         parts: list[str] = []
         if stdout and stdout.strip():

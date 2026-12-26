@@ -52,7 +52,7 @@ PERMISSION_YELLOW = "YELLOW"
 PERMISSION_RED = "RED"
 
 GREEN_TOOLS = frozenset({"list_dir", "read_file", "search_text"})
-YELLOW_TOOLS = frozenset({"write_file", "delete_file", "run_python"})
+YELLOW_TOOLS = frozenset({"write_file", "delete_file", "edit_file", "run_python"})
 
 TOOL_OUTPUT_MAX_TOKENS = 600
 TOOL_OUTPUT_CONTEXT_RATIO = 0.15
@@ -220,10 +220,30 @@ class SafetyGuard:
         self.workspace.mkdir(parents=True, exist_ok=True)
 
     def resolve(self, path: str | Path) -> Path:
-        return resolve_workspace_path(path)
+        raw = str(path if path is not None else "").strip() or "."
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = self.workspace / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError as exc:
+            raise SandboxViolation(
+                f"Access denied: cannot resolve '{raw}' ({exc})."
+            ) from exc
+        root = self.workspace.resolve()
+        if not _is_relative_to(resolved, root):
+            raise SandboxViolation(
+                f"Access denied: '{raw}' is outside the workspace sandbox."
+            )
+        return resolved
 
     def relative(self, path: str | Path) -> str:
-        return relative_to_workspace(path)
+        try:
+            rel = Path(path).resolve().relative_to(self.workspace.resolve())
+        except (ValueError, OSError):
+            return str(path)
+        text = rel.as_posix()
+        return text or "."
 
     def permission(self, tool_name: str) -> str:
         return permission_for(tool_name)

@@ -167,7 +167,7 @@ class AIEngine:
 
     def generate_stream_events(self, messages, max_tokens=1024, temperature=0.7,
                                top_p=0.95, top_k=40, repeat_penalty=1.1,
-                               stop_event=None, stop=None):
+                               stop_event=None, stop=None, tools=None, tool_choice=None):
         """Потоковая генерация с типизированными событиями.
 
         yield ("content", text)   — обычный текст ответа
@@ -180,6 +180,34 @@ class AIEngine:
             yield ("content", "Ошибка: Модель не загружена.")
             return
 
+        # Clamp max_tokens so the request never exceeds the context window.
+        n_ctx = int(getattr(self, "n_ctx", 0) or 0)
+        if n_ctx <= 0:
+            try:
+                n_ctx = int(self.llm.n_ctx())
+            except Exception:
+                n_ctx = 0
+        if n_ctx > 0:
+            prompt_tokens = 0
+            try:
+                for _m in messages:
+                    _content = _m.get("content") if isinstance(_m, dict) else ""
+                    if not isinstance(_content, str):
+                        _content = str(_content or "")
+                    prompt_tokens += self.count_tokens(_content)
+            except Exception:
+                prompt_tokens = 0
+            budget = n_ctx - prompt_tokens - 64
+            if budget < 32:
+                yield (
+                    "content",
+                    "Ошибка: контекст переполнен — промпт занимает всё окно "
+                    f"модели ({prompt_tokens} из {n_ctx} токенов). "
+                    "Сократи историю кнопкой «Сжать» или убери вложения.",
+                )
+                return
+            max_tokens = max(1, min(int(max_tokens), budget))
+
         call_kwargs = dict(
             messages=messages,
             stream=True,
@@ -189,6 +217,9 @@ class AIEngine:
             top_k=int(top_k),
             repeat_penalty=float(repeat_penalty),
         )
+        if tools:
+            call_kwargs["tools"] = [dict(t) for t in tools]
+            call_kwargs["tool_choice"] = tool_choice if tool_choice is not None else "auto"
         if stop:
             call_kwargs["stop"] = list(stop)
         response = self.llm.create_chat_completion(**call_kwargs)

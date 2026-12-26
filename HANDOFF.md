@@ -5,10 +5,326 @@ P0-правки по `AUDIT_REPORT.md` применены (02.12.2026). `app.py`
 проходят `py_compile`; модули импортируются без `llama_cpp` (ленивый импорт).
 Бэкап версии «до правок»: `backups\p0-fixes-20261202\`.
 
+## 2026-12-07 — Жёсткий аудит движка (8 фиксов)
+Бэкап: `backups\audit-20261207\` (app.py, engine.py, agent_loop.py,
+pipeline_orchestrator.py, agent_tools.py).
+- **engine.py `generate_stream_events`:** при `budget < 32` больше не просит
+  минимум 128 токенов (это вылезало за окно контекста) — отдаёт понятное
+  сообщение «контекст переполнен» и завершает стрим. Иначе
+  `max_tokens = max(1, min(max_tokens, budget))`.
+- **app.py `_generate_worker`:** убрано `self.reasoning_text += token` —
+  reasoning дублировался (worker + `_poll_queue`). Теперь копит только UI-поток.
+- **app.py `_finish_generation`:** `was_agent` запоминается до сброса
+  `agent_busy`; `_clean()` использует его, поэтому финальный текст агента
+  очищается от `<tool>`-разметки.
+- **app.py `_run_agent_generation`:** проверка пустого `enabled_tools` не
+  срабатывает для `pipeline_mode` (пайплайн сам добавляет обязательные
+  инструменты) — pipeline-профиль с пустым списком теперь стартует.
+- **app.py `_pipeline_switch_profile`:** ошибка переключения профиля больше не
+  глотается: уходит `status` с текстом и `model_unloaded`, чтобы UI не считал
+  модель загруженной; `_pipeline_active_profile` сбрасывается.
+- **agent_loop.py `_stream_once`:** `try/except TypeError` обёрнут только вокруг
+  создания генератора; `TypeError` при итерации больше не вызывает повторную
+  генерацию без `stop`.
+- **pipeline_orchestrator.py:** в промпт фазы 1 добавлен разделитель
+  (`per step.\n\nPlanning rules:`); `_collect_draft_files` переживает
+  исчезнувший файл (`p.stat()` в try, size=0).
+- **Verification:** `py_compile` всех модулей — OK; `import app` —
+  `llama_cpp loaded: False`; GUI-смоук `App()` → withdraw → update →
+  `_on_close()` — OK; clamp-смоук (переполнение и норма) — OK. Живой прогон
+  модели/пайплайна не выполнялся.
+- **Next:** живой прогон пайплайна; P1 из прошлого списка (token cache вне Tk,
+  отмена сжатия, SQLite WAL/индексы, единый VRAM-воркер).
+
+
+## 2026-12-07 - Уборка папки проекта
+
+- В `Docs\archive\` перенесены: `AUDIT_REPORT.md`, `ENGINE_FUNCTIONALITY.md`, `task.md`,
+  `fix_prompts.py` (неприменённый патчер), `app.py.bak`, `pipeline_orchestrator.py.bak`,
+  заметки старых сессий `.superpowers\sdd\*` (в `Docs\archive\superpowers\`).
+- Удалены: `build_llama.log`, `pip_install.log`, `wheel_install.log`, `__pycache__\`,
+  пустая `.superpowers\`.
+- В `.gitignore` добавлены `*.bak` и `.superpowers/`.
+- Оставлено на месте: код и батники, `README.md`, `AGENTS.md`,
+  `FINAL TECHNICAL SPECIFICATION v2.1 Controlled.md`, данные (`Models AI`, `LoRA`, `Cpp`,
+  `Datasets`, `chroma_db`, `venv`, `chat_history.db`, `config.json`, `profiles.json`),
+  `Docs`, `workspace`, `backups`.
+- Бэкапы удалены 07.12.2026 по просьбе; папка `backups\` очищена и оставлена пустой.
+
+## 2026-12-03 — Maker draft path + max_tokens clamp
+- **Maker пишет в свой draft-каталог (`app.py`):** `_pipeline_run_agent_step`
+  на время шага переключает sandbox-корень `tool_executor.set_workspace(...)` на
+  `workspace/<work_subdir>` (для Maker это `.pipeline/drafts/step_N`). Файлы
+  ложатся в нужную папку, а не в корень workspace; после шага корень
+  восстанавливается в `finally`. Проверка sandbox в `safety_guard` остаётся
+  валидной (подкаталог workspace). Путь защищён от выхода за пределы workspace.
+- **Clamp max_tokens (`engine.py`):** в `generate_stream_events` перед
+  `create_chat_completion` считается prompt-токены и
+  `max_tokens = max(128, min(max_tokens, n_ctx - prompt_tokens - 64))` —
+  ошибка "Requested tokens exceed context window" больше не должна возникать.
+- **Verification:** `py_compile app.py engine.py pipeline_orchestrator.py
+  agent_tools.py` — OK; смоук: clamp 4096 -> 186 при n_ctx=1000 и промпте ~750
+  токенов; во время Maker-шага workspace = `workspace\.pipeline\drafts\step_1`,
+  после — восстановлен; draft-каталог создаётся.
+- **Backup:** `backups\pipeline-draftpath-clamp-20261203\`.
+- **Next:** живой прогон пайплайна.
+
+## 2026-12-03 — Pipeline Maker tools fix + авто-скролл (настоящая причина)
+- **Корень сбоя пайплайна (`app.py` `_pipeline_run_agent_step`):** профиль
+  Maker «Qwen Coder» в `profiles.json` имеет `enabled_tools: []`. Пайплайн брал
+  инструменты из профиля -> Maker запускался БЕЗ инструментов, системный промпт
+  показывал `(none)`, XML-теги не распознавались, файлы не писались, Checker резал
+  «Файлы не созданы». План при этом парсился верно (2 шага).
+  Фикс: пайплайн всегда добавляет обязательный набор
+  `PIPELINE_REQUIRED_TOOLS = (list_dir, read_file, write_file, edit_file, run_python)`
+  (пересечение с реально существующими), системный промпт строится из этого
+  расширенного набора. Нативные `tools` больше не передаются (`tools=[]`) —
+  работаем по XML, как обычный агент, потому что `engine.generate_stream_events`
+  не отдаёт `delta["tool_calls"]`.
+- **Лог пайплайна (`pipeline_orchestrator.py`):** `_log` теперь дополнительно
+  пишет строки в `.pipeline/pipeline.log` (с меткой времени). Сырой ответ Maker
+  при отсутствии файлов идёт через `self.pipeline._log`, т.е. тоже в файл.
+- **Авто-скролл чата (`app.py`):** настоящая причина — `_refresh_chat_scrollregion`
+  выходил раньше по флагу `_window_resizing`, который залипал в True при стриме.
+  `scrollregion` не рос (оставался `0 0 526 79`), канвас считал, что всё влезает,
+  и `yview_moveto(1.0)` ничего не делал. Убран ранний выход — scrollregion всегда
+  обновляется. Проверено на реальном окне: scrollregion растёт (1092x3239),
+  `yview` всегда у низа.
+- **Verification:** `py_compile app.py pipeline_orchestrator.py` — OK; `import app`
+  без `llama_cpp`; смоук: Maker-профиль с пустыми tools -> на выходе
+  `[list_dir, read_file, write_file, edit_file, run_python]`, `tools=[]`, промпт
+  содержит write_file и не содержит `(none)`; `_log` пишет в файл; реальный GUI:
+  scrollregion растёт, yview у низа.
+- **Backup:** `backups\pipeline-tools-scroll-20261203\`.
+- **Next:** живой прогон пайплайна (Maker должен писать файлы).
+
+## 2026-12-03 — Pipeline Maker hardening + авто-скролл (fix)
+- **Maker-промпт (`pipeline_orchestrator.py`):** добавлена константа
+  `MAKER_DELIVERABLE_RULES` (строгие правила) и вставлена в оба Maker-промпта
+  (первый заход и ревизии): файлы создавать ТОЛЬКО через `write_file`/`edit_file`;
+  НЕ выдавать исходник только текстом; перед завершением вызвать `list_dir` и
+  проверить, что все ожидаемые файлы есть.
+- **Парсер плана Orchestrator:** найден и исправлен баг — `_strip_thinking_blocks`
+  был определён ДВА раза, второй (без удаления markdown-заборов) перекрывал первый,
+  поэтому `extract_json_payload` не снимал ```json-заборы. Второй переименован в
+  `_strip_reasoning_for_verdict` (используется `parse_verdict`). Теперь заборы
+  снимаются. Плюс `extract_json_payload` предпочитает кандидата, похожего на план
+  (ключи steps/plan/tasks/instructions/title/step или список dict), а не первый
+  попавшийся `{`. `_phase1_planning` умеет: `{"steps":[...]}` и любые вложенные
+  списки, одиночный объект-шаг -> оборачивает в список. Fallback на
+  "Execute user goal" остаётся только для реально нечитаемого вывода.
+- **Авто-скролл чата (`app.py`):** прошлая правка сломала слежение — после
+  добавления контента доля `yview()[1]` падает, и проверка `>= 0.92` отказывалась
+  скроллить. Теперь `_scroll_chat_to_bottom(force=False)` пинит к низу, если
+  `self._autoscroll` (флаг обновляется на колесо и перетаскивание скроллбара) ИЛИ
+  `bottom >= 0.92`. Порог `_is_near_bottom` снижен 0.98 -> 0.92.
+- **Verification:** `py_compile pipeline_orchestrator.py app.py` — OK; смоук:
+  парсер (fences/prose/single-step/nested/thinking) — ок; `_phase1_planning` даёт
+  реальный план для fenced/single/wrapped и fallback только для мусора; Maker-промпт
+  содержит все правила; логика скролла 4/4.
+- **Backup:** `backups\pipeline-maker-hardening-20261203\` (post-change).
+- **Next:** живой прогон пайплайна.
+
+## 2026-12-03 — CpsAI snapshot + умный авто-скролл чата (app.py)
+- **CpsAI-снимок (`on_cpsai_snapshot`):** в разделе «Агент и конвейер» добавлена
+  строка `- **Orchestrator Profile:** ...` над Maker Profile (читается из
+  `agent_tab.var_orchestrator_profile`). В `Active tools` теперь добавляется
+  `edit_file`, если включён `write_file` (edit_file — YELLOW-инструмент рядом с
+  write_file).
+- **Умный авто-скролл:** добавлен `_scroll_chat_to_bottom(force=False)`;
+  `_scroll_bottom()` теперь делегирует в него. force=True -> update_idletasks +
+  `yview_moveto(1.0)` безусловно (отправка, карточка подтверждения, финиш).
+  force=False -> пин к низу только если `yview()[1] >= 0.92` (не дёргает, если
+  пользователь отлистал вверх). `_add_bubble()` теперь скроллит после вставки;
+  `_add_approval_bar()` скроллит с force=True.
+- **agent_ui.py не менялся:** он не вставляет виджеты в чат (проверено grep),
+  вся отрисовка баблов/карточек — в app.py.
+- **Verification:** `py_compile app.py agent_ui.py` — OK; `import app` без
+  `llama_cpp` (False); смоук: снимок содержит Orchestrator-строку (значение
+  Qwen3-30B-A3B) и edit_file, порядок Orchestrator выше Maker; логика скролла
+  (force/не-near/near) — 3/3 ок. `Current program settings for AI.md` восстановлен.
+- **Backup:** `backups\cpsai-scroll-20261203\app.py` (post-change).
+- **Next:** живой прогон в GUI.
+
+## 2026-12-03 — OLED: таймер задачи и терминальные статусы (app.py)
+- **Done:** в OLED добавлена строка 6 `timer_label` (row=6, вес 1; высоты OLED
+  подняты до 165/215/270). Новые методы: `_fmt_mmss`, `_task_begin(kind)`,
+  `_task_end(kind, reason)`, `_oled_set_timer()` (вызывается из `_oled_tick`
+  каждые 150 мс).
+- **Таймер:** `_start_generation` определяет kind (pipeline/agent/chat) и зовёт
+  `_task_begin`; пока идёт задача — `Прошло: MM:SS`, а для agent/pipeline ещё и
+  `Осталось: ~MM:SS` (из `_agent_eta`), на первом шаге — `Осталось: расчёт...`.
+- **Терминалы (липкие до следующей задачи):** `_finish_generation` зовёт
+  `_task_end`: стоп -> `ОБРЫВ` (янтарный #FFC107), ошибка/лимит шагов/сбой
+  пайплайна -> `СБОЙ` (красный #FF5555), успех -> `ГОТОВО` (зелёный #00FF00).
+  Детект: error содержит 'stopped by user'/'aborted' -> ОБРЫВ; текст начинается
+  с 'aborted' -> ОБРЫВ; 'step limit' / 'pipeline error' -> СБОЙ.
+- **ETA пайплайна:** `_pipeline_run_agent_step` теперь получает
+  `on_event=self._pipeline_agent_event` — фильтр, пробрасывающий только
+  `agent_step` и `agent_llm_stats` (без токенов и tool-баблов), чтобы ETA
+  обновлялась и в конвейере.
+- **Убрано:** дубль `ETA` из `ch4_label` (теперь ETA только в строке таймера).
+- **Verification:** `py_compile app.py agent_loop.py pipeline_orchestrator.py` — OK;
+  `import app` без `llama_cpp` (False); GUI-смоук `smoke_timer.py` и
+  `smoke_tick.py`: idle/running/ETA/расчёт/ОБРЫВ/СБОЙ/ГОТОВО, детект
+  `_finish_generation`, фильтр pipeline-событий, живой тик таймера (00:01) —
+  всё прошло. `chat_history.db` не тронут.
+- **Backup:** `backups\oled-timer-20261203\app.py` (версия из git HEAD).
+- **Next:** живой прогон агента и конвейера в GUI.
+
+## 2026-12-03 — Профиль Дирижёра + подсветка несохранённых настроек
+- **Дирижёр (Orchestrator):** в секции «Конвейер» (agent_ui.py) добавлен
+  комбобокс «Профиль Дирижёра (Orchestrator)» (var_orchestrator_profile,
+  orchestrator_combo) над Maker; по умолчанию «Qwen3-30B-A3B», если есть.
+  load_from_profile/save_to_profile читают/пишут `orchestrator_profile`.
+  app.py `_run_pipeline` больше не хардкодит self.active — берёт
+  `orchestrator_profile` из профиля (fallback на self.active). Импортёр настроек
+  (parse_settings_text) распознаёт синонимы orchestrator/дирижёр/профиль дирижёра.
+  `_pipeline_switch_profile` пишет `self._pipeline_active_profile`, и
+  `_pipeline_run_agent_step` использует его (каждая фаза — со своим профилем).
+  `_run_pipeline` обновляет snapshot `self.pipeline.profiles`.
+  pipeline_orchestrator `_phase1_planning` уже переключается на orchestrator_profile
+  до фаз 2-3 (добавлен лог).
+- **Подсветка несохранённых настроек (agent_ui.py):** `_dirty`/`_loading` +
+  `_set_dirty()`/`_update_save_button()`. Есть изменения -> кнопка
+  «● Сохранить настройки» (янтарный #d97706, белый жирный). Сохранено/загрузка ->
+  «✓ Настройки сохранены» (серый). Авто-сохранение отключено:
+  `_on_agent_tab_change` теперь no-op, `_on_workspace_change` применяет папку,
+  но не пишет на диск; сохранение — только по кнопке (save_callback ->
+  `_save_agent_profile_values`). Импорт настроек сбрасывает dirty после записи.
+- **Verification:** py_compile app.py/agent_ui.py/pipeline_orchestrator.py — OK;
+  import app без llama_cpp (False); GUI-смоук: комбобокс Дирижёра (3 профиля,
+  дефолт Qwen3-30B-A3B), dirty False->True->False, load не пачкает, save_to_profile
+  пишет orchestrator_profile, парсер ловит orchestrator_profile, _run_pipeline
+  передаёт orchestrator_profile из профиля. profiles.json защищён (monkeypatch).
+- **Backup:** backups\orchestrator-dirty-20261203\ (app.py из HEAD,
+  agent_ui.py.post, pipeline_orchestrator.py.bak).
+- **Next:** живой прогон конвейера с выбранным Дирижёром.
+
+## 2026-12-03 — Smart Import: авто-профиль + кнопка обновления моделей
+- **Auto-create profile:** при импорте с незнакомым именем профиля (напр.
+  "Qwen 3.5") создаётся новый профиль-клон текущего и происходит переключение
+  (`_create_profile_from_current`), активный профиль не перезатирается.
+  `parse_settings_text` теперь сохраняет явное имя профиля даже если его нет в
+  profiles.json (свободный текст по-прежнему матчит только известные имена).
+- **Refresh Models:** кнопка у дропдауна GGUF теперь "🔄" (`on_refresh_models`),
+  пересканирует `Models AI`, сохраняет выбор, пишет "Найдено моделей: N".
+- **Verification:** `py_compile app.py` OK; `import app` без `llama_cpp`; GUI-смоук:
+  создание профиля "Qwen 3.5", переключение, сохранение прежнего активного,
+  применение n_ctx/temp, кнопка 🔄 — OK (profiles.json в тесте не тронут).
+- **Backup:** `backups\import-autocreate-refresh-20261203\app.py`.
+
+## 2026-12-03 — Smart Config Dropzone (Импорт настроек)
+- **Done:** кнопка "Импорт настроек" в табе "Модель" (app.py, `_build_model_tab`),
+  добавлена в `_lockable`. Модальное окно `_open_import_settings_dialog`
+  (CTkToplevel 520x460, resizable(False,False)): tk.Text для вставки, кнопки
+  "Вставить из буфера"/"Очистить", live-превью "Распознано:", "Применить и
+  сохранить"/"Отмена".
+- **Парсер (без LLM):** module-level `parse_settings_text(text, profile_names,
+  model_names)` + `_format_import_preview`. Понимает JSON-объект, Markdown-таблицы,
+  строки `ключ: значение`, свободный текст (RU/EN синонимы). Поля: profile,
+  model(*.gguf), n_gpu_layers (gpu/слоёв gpu, -1/все), n_ctx, n_threads,
+  max_tokens, temperature, top_p, top_k, repeat_penalty, disable_reasoning
+  (да/нет/вкл/выкл), maker_profile, checker_profile, max_revisions.
+- **Применение:** `_apply_imported_settings(parsed)` — при известном имени профиля
+  сначала переключает профиль, затем правит слайдеры/переменные, сохраняет через
+  `_save_profiles()`, пишет статус и системный бабл (железные n_gpu_layers/n_ctx
+  применятся при следующей загрузке модели). Уважает `_busy()`.
+- **Verification:** `py_compile app.py agent_ui.py` — OK; `import app` без
+  `llama_cpp` (False); юнит-тест парсера (JSON/таблица/RU-строки/свободный
+  текст/пусто/мусор/gpu=all/нет) — все прошли; GUI-смоук: окно 520x460
+  resizable(0,0), применение настроек (слайдеры, disable_reasoning, max_revisions),
+  busy-guard — OK (в тесте `_save_profiles` подменён, profiles.json не тронут).
+- **Next:** живой прогон в GUI.
+
+## 2026-12-03 — 7 улучшений (pipeline / инструменты / UI / скиллы)
+- **1. Детерминированная сборка Phase 4 (`pipeline_orchestrator.py`):**
+  `_reset_pipeline_dirs()` чистит `.pipeline/drafts` и `.pipeline/approved` в
+  начале прогона; `_assemble_approved_into_root()` копирует `approved/step_*/*`
+  в корень workspace через `shutil.copy2`, сохраняя подкаталоги, пропуская
+  `__pycache__`/`.pyc`, логируя каждый файл. LLM больше не вызывает `write_file`
+  в Phase 4 (промпт просит только резюме, без тулов).
+- **2. Без мигания консолей (`agent_tools.py`):** `run_python` Popen и
+  `kill_active` taskkill уже с `creationflags=CREATE_NO_WINDOW`; Auto-Lint —
+  `py_compile` в процессе (без subprocess).
+- **3. Скрытие `<tool>`-мусора в чате (`app.py`):** `_strip_agent_tool_markup()` +
+  `_agent_tool_badge()` прячут сырые `<tool ...>`/`<write_file ...>` блоки,
+  показывая бейдж `Running tool: write_file (file.py)... N chars / M lines`
+  (live-счётчик при стриме). Применено в `_render_stream()` и `_finish_generation()`.
+- **4. Инструмент `edit_file` (`agent_tools.py`, `safety_guard.py`):**
+  `edit_file(path, old_text, new_text)` в YELLOW (авто-одобрение в пайплайне).
+  Уникальность `old_text` проверяется (0 -> ошибка, >1 -> ошибка), бэкап в
+  `.agent_tmp/backup/`, Auto-Lint `.py` после правки. Промпт агента и скиллы
+  рекомендуют `edit_file` вместо перезаписи файла.
+- **5. `run_python` защита (`agent_tools.py`):** `ast.parse()` перед запуском ->
+  чёткий `SyntaxError` вместо зависания; новый аргумент `path=` для запуска
+  готового `.py` из workspace без копирования исходника в JSON.
+- **6. `disable_reasoning` + ETA (`agent_loop.py`, `app.py`):** флаг прокинут
+  `_generate_worker -> _run_agent_generation -> AgentLoop`; в `_stream_once` при
+  `disable_reasoning` добавляется prefill assistant с пустым think-блоком.
+  ETA считается по среднему времени шага (`_agent_step_samples`,
+  `_agent_recompute_eta()`) и показывается в OLED (`ETA: Ns`).
+- **7. Скиллы (`workspace/skills/`):** созданы `file_analyst/SKILL.md` и
+  `python_script/SKILL.md` со списком пакетов venv и строгими правилами Tkinter
+  (`mainloop()` только под `if __name__`, не запускать блокирующий GUI через
+  `run_python`; `root.resizable(False, False)`; фиксированный `width` у Label).
+- **Пакеты venv:** `pypdf`, `python-docx`, `requests`, `Pillow`, `PyMuPDF`,
+  `openpyxl`, `matplotlib`, `beautifulsoup4` — все стоят (три последних
+  доустановлены 03.12.2026), скиллы обновлены.
+- **Verification:** `py_compile` всех изменённых `.py` — OK; `import app` без
+  `llama_cpp` (False); смоук: `edit_file` (unique/missing/ambiguous), `run_python`
+  (ast-SyntaxError, `path=`, inline), бэкапы, reset+assemble пайплайна,
+  prefill reasoning, стрип `<tool>` — всё прошло.
+- **Next:** живой прогон пайплайна и агента с `edit_file`; решить по 3 пакетам.
+
+## 2026-12-03 — Копирование в чате, меню, чистка панели
+- **Done:** бабл сообщения теперь `SelectableMessage(tk.Text)` (не CTkLabel):
+  `state="normal"`, но `<Key>` блокирует ввод/правки, разрешены `Ctrl+C`,
+  `Ctrl+A`, стрелки/Home/End/PgUp/PgDn; `<<Paste>>`, `<<Cut>>`, `<Button-2>`
+  заблокированы. ПКМ по баблу: «Копировать выделенное» (или весь текст),
+  «Выделить всё», для ответов ассистента — «Повторить генерацию»/«Продолжить».
+  ПКМ по полю ввода: Вырезать/Копировать/Вставить/Удалить/Выделить всё.
+  Удалена панель `Копировать/Повторить/Продолжить/Сжать / Очистить`; кнопки
+  файлов, СТОП ЧАТ и Отправить на месте.
+- **Verification:** `py_compile app.py` — OK; `import app` без `llama_cpp`;
+  GUI-смоук: создание баблов, копирование выделения и всего текста, блокировка
+  клавиш — прошли.
+- **Fixed:** «Сжать / Очистить» возвращена кнопкой в ряд файлов:
+  `Файл…` → `Очистить файлы` → `Сжать / Очистить`; меню снова доступно из UI.
+- **Backup:** `backups\chat-select-20261203\app.py`.
+
+## 2026-12-03 — Pipeline: авто-одобрение YELLOW
+- **Done:** `AgentLoop(auto_approve_yellow=True)` пропускает подтверждение для
+  YELLOW-инструментов (`write_file`, `run_python`), RED по-прежнему блокируется
+  в `safety_guard.permission_for` до одобрения. `_pipeline_run_agent_step`
+  (app.py) включает флаг для всех шагов пайплайна (Maker/Checker/Orchestrator)
+  и берёт `max_steps = max(self.agent_max_steps, PIPELINE_AGENT_MAX_STEPS=8)`
+  из `pipeline_orchestrator.py`.
+- **Verification:** `py_compile agent_loop.py app.py pipeline_orchestrator.py` — OK;
+  ассерты: YELLOW выполняется без UI, RED блокируется, обычный режим всё ещё
+  даёт `ABORTED: User denied permission`; `import app` без `llama_cpp`.
+- **Backup:** `backups\pipeline-auto-approve-20261203\`.
+- **Next:** живой прогон пайплайна с Maker → Checker.
+
+## 2026-12-03 — XML-теги инструментов (`agent_loop.py`)
+- **Done:** `parse_tool_call(text, tools=None)` понимает не только
+  `<tool name="write_file">{json}</tool>`, но и `<write_file path="a.py">{json}</write_file>`,
+  `<read_file path="x"/>`, текст без JSON (уходит в `content`, если параметр есть),
+  и пустое тело при аргументах в атрибутах. Атрибуты сливаются с JSON (JSON важнее).
+  Учитываются только включённые инструменты (`enabled_tools` / `self.tools`).
+  `_consume` останавливает стрим на `</write_file>` вместо ожидания `</tool>`,
+  чтобы не жечь `max_tokens`.
+- **Verification:** `py_compile agent_loop.py` — OK; ассерты на 8 кейсов парсера,
+  фильтр включённых инструментов, ошибку для `<run_python>text</run_python>` и
+  ранний стоп стрима — все прошли.
+- **Next:** живой прогон агентом с Qwen Coder (write_file через XML-тег);
+  при желании — маппинг raw-тела в `code` для `run_python`.
+- **Backup:** `backups\xml-tool-parser-20261203\agent_loop.py`.
+
 ## Done (P0 по аудиту)
 - **engine.py (3.1, 3.7, 4.3):** `del self.llm` больше нет; `self.llm` всегда `None`
   при сбое; `_reset_state()` сбрасывает `model_filename`, `lora_path`, `lora_scale`,
-  `n_ctx`, `n_gpu_layers`, `n_threads` при ошибке и в `unload_model()`. Импорт
+  `n_ctx`, `n_gpu_layers`, `n_threads` при ошибке и в `unload_model()`. �?мпорт
   `llama_cpp` ленивый (`ensure_llama_cpp()`), `llama_backend_free` опционален.
   Путь модели — от `BASE_DIR`, не от cwd. Чанки без `choices`/`delta` пропускаются.
   `response.close()` в `finally`. Regex ` ```(?:python|py)\s*\r?\n(.*?)``` `,
@@ -72,7 +388,7 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
   влезть; безопасный старт — `n_ctx=4096`, `n_gpu_layers=30-35`.
 - `chat_history.db` и `chroma_db` создаются в корне проекта.
 - `profiles.json` перезаписывается при смене/сохранении профиля и при закрытии.
-- Имена коллекций Chroma — 3–512 символов из `[a-zA-Z0-9._-]` (на практике строчные).
+- �?мена коллекций Chroma — 3–512 символов из `[a-zA-Z0-9._-]` (на практике строчные).
 - LoRA подходит только к своей базовой модели, активен один адаптер.
 - `check_gpu.py` печатает эмодзи: запускать с `$env:PYTHONIOENCODING="utf-8"`.
 
@@ -99,7 +415,7 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
 
 ## 2026-12-02 — документация
 
-- Создан `README.md` (актуальное состояние, архитектура, установка, конфиг, запуск, ограничения) и `AGENTS.md` (жёсткие инварианты для ИИ-агентов: ленивый llama_cpp, stop_event/approval_event, sandbox, _busy, только через очередь, без EXE без спроса).
+- Создан `README.md` (актуальное состояние, архитектура, установка, конфиг, запуск, ограничения) и `AGENTS.md` (жёсткие инварианты для �?�?-агентов: ленивый llama_cpp, stop_event/approval_event, sandbox, _busy, только через очередь, без EXE без спроса).
 - Факты проверены по коду: config.json, ключи profiles.json (список профилей, 6 штук, active=DeepSeek R1), схема chat_history.db (sessions/messages), версии пакетов, hotkeys, _poll_queue 60 мс.
 - Git-репозитория в F:\LOCAL AI нет, поэтому коммит не делался.
 - README правка: убрал перечисление профилей по именам (это user data, дрейфует) — теперь «multiple named profiles ... current set lives in profiles.json». Версии пакетов помечены как проверенные на 2026-12-02, `config.json` — как пример. AGENTS.md проверен: конкретных инстанциаций user data нет.
@@ -108,3 +424,49 @@ EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (onedir). Перед пер�
 - Initialized git in F:\LOCAL AI (branch main), commit 53a80aa, 23 tracked files.
 - .gitignore excludes venv, Models AI, Cpp (the wrong sm75 wheel), chroma_db, backups, workspace, chat_history.db, logs.
 - Local identity: VANCAR <vancar@local>. No remote configured.
+
+## 2026-12-02 — Агент-таб: убран Canvas/Scrollbar (agent_ui.py)
+
+- AgentTabBuilder._build_ui: canvas + scrollbar + inner_frame + canvas_window + wheel-binding удалены.
+- Секции (mode/tools/skills/hooks/pipeline) pack'ятся прямо в parent_frame (self.parent_frame).
+- Удалены методы: _on_inner_configure, _on_canvas_configure, _install_mousewheel_recursive, _iter_widgets, _bind_wheel, _on_mousewheel; мёртвый стиль Agent.Vertical.TScrollbar убран; INNER_WIDTH удалён.
+- Padding секций ужат (padx 8→6, mode pady (8,4)→(6,4), hooks/pipeline pady (4,8)→(4,6)).
+- Verified: py_compile agent_ui.py OK; headless check (нет Canvas/Scrollbar/inner_frame, pack в parent_frame, tabs row=1 < oled row=2) OK.
+- Не проверял: живой GUI (высота таба vs «Модель» — нужен смоук на машине VANCAR).
+
+## 2026-12-02 — Pipeline live test fixes
+
+- Root cause: `_pipeline_switch_profile` no-op guard сравнивал имя профиля с `self.active` (UI-состояние) — а пайплайн грузит модель напрямую из профиля, состояние разошлось → ложный no-op при возврате к «Qwen Coder» (engine держал Qwen3-30B-A3B).
+- Fix: no-op теперь срабатывает только если `engine.llm is not None` и `engine.model_filename == target profile model`.
+- Fix: Maker prompt (pipeline_orchestrator) — добавлен DELIVERABLE RULE: write_file обязателен, plain text не есть deliverable.
+- Fix: `max_tokens` pipeline-шагам в `_pipeline_run_agent_step` поднят до минимума 2048.
+- Verified: `py_compile app.py pipeline_orchestrator.py` OK; headless check OK.
+- Fix (this session): tools/tool_choice теперь передаются в `create_chat_completion`
+  (`engine.generate_stream_events(..., tools=..., tool_choice=...)` + `AgentLoop` -> `_stream_once`).
+- Fix (this session): `AgentLoop` эмитит `agent_llm_stats` (tokens, elapsed, ctx) после каждого LLM-вызова;
+  app обновляет OLED (SPEED/CTX) и статус стадий (`MAKER: WRITING`, `CHECKER: CHECKING`, `CHECKER: REJECTED`).
+- Fix (this session): при 0 файлов в work_dir — `pipeline_log` с raw reply preview (решение «(empty)»).
+- Verified: `py_compile app.py agent_loop.py pipeline_orchestrator.py engine.py` OK; headless check OK.
+
+## 2026-12-02 — `_pipeline_switch_profile` safety guards (app.py:3034)
+
+- Guard A: если модели нет (`engine.llm is None`) — выгрузка пропускается, загрузка целевого
+  профиля идёт сразу (чистый старт).
+- Guard B: если целевой профиль уже активен (`profile["name"] == self.active`) �? модель
+  загружена — `return True` без unload/reload (no-op success).
+- `unload_model()` теперь только при `model_loaded`.
+- Verified: `py_compile app.py` OK; `import app` без `llama_cpp` OK.
+- Backup: не требовался (текстовые правки, компиляция OK).
+
+## 2026-12-03 Agent workspaces + chat cleanup buttons (agent-workspaces plan)
+- SafetyGuard: instance-level workspace (resolve/relative use self.workspace); ToolExecutor.set_workspace(path) (missing -> FileNotFoundError); executor no longer touches global WORKSPACE_DIR; backup_on_write/run_python use executor root.
+- Pipeline: set_base_dir(path) recalculates .pipeline; _rel() returns workspace-relative POSIX (step drafts, final base). Maker/Checker prompts use rel step folder.
+- app: _load_profiles normalizes per-profile workspaces/active_workspace; _apply_active_workspace applies to ToolExecutor + pipeline; _on_workspace_change persists + applies; new profile inherits workspaces.
+- agent_ui: workspace section (listbox + add/remove/activate buttons), load/save from profile, controls enable/disable.
+- app: _build_agent_system_prompt appends 'Workspace root: <path>...' plus outside-rejection rule; _start_generation blocks agent start when agent_mode and active_workspace missing; controls disable during agent run (gen_done/gen_error via _finish_generation).
+- app: _smart_cleanup_payload(rows) -> compacted rows or None; on_smart_cleanup keeps last summary + last exchange, trims to 2 when no summary; old menu methods removed; two buttons now: Kompatiatsiya / Umnyaya ochistka in new history row (grid row 3; input moved to row 4, stats stays row 5).
+- Backup: backups\agent-workspaces-20261203\
+- Verified: check_sandbox/pipeline_paths/agent_ui/agent_prompt/gui_smoke all PASS; py_compile all modules OK; lazy llama_cpp False.
+- Next: manual UI run (real folder add/activate, agent run confinement, smart cleanup on real chat).
+- Build & run: START_AI_MODEL.bat, .venv\Scripts\python.exe app.py.
+- Known pitfalls: summary stored as tool but loaded as assistant; pipeline paths must be recalculated; run_python cwd is workspace root, step folder is relative.

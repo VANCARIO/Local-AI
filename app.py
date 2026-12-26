@@ -24,12 +24,29 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import messagebox, filedialog
+from tkinter import messagebox, filedialog, font as tkfont
 
 import customtkinter as ctk
 
 from agent_loop import AgentLoop
 from agent_tools import ToolExecutor
+from agent_ui import AgentTabBuilder
+from pipeline_orchestrator import (
+    PipelineOrchestrator,
+    PipelineAborted,
+    PIPELINE_AGENT_MAX_STEPS,
+)
+
+# Tools the pipeline Maker must always have available, regardless of what the
+# selected profile happens to enable. Without these the Maker cannot write
+# files and every step fails with an empty draft.
+PIPELINE_REQUIRED_TOOLS = (
+    "list_dir",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "run_python",
+)
 
 try:
     import winsound
@@ -165,6 +182,289 @@ DEFAULT_FORM = {
 }
 
 
+# -- Smart Config Dropzone: deterministic settings parser -------------------
+# Maps canonical setting names to recognized synonyms (RU/EN, case-insensitive).
+_IMPORT_SYNONYMS = {
+    "model": ("model", "модель", "gguf", "model file", "файл модели"),
+    "n_gpu_layers": (
+        "n_gpu_layers", "gpu_layers", "gpu layers", "gpu", "слоёв gpu",
+        "слоев gpu", "gpu слои", "слоёв на gpu", "слои gpu",
+    ),
+    "n_ctx": ("n_ctx", "ctx", "context", "контекст", "размер контекста"),
+    "n_threads": (
+        "n_threads", "threads", "потоки", "потоков", "потоки cpu", "потоков cpu",
+    ),
+    "max_tokens": (
+        "max_tokens", "tokens", "макс токенов", "макс. токенов",
+        "максимум токенов",
+    ),
+    "temperature": ("temperature", "temp", "температура"),
+    "top_p": ("top_p", "topp", "top p"),
+    "top_k": ("top_k", "topk", "top k"),
+    "repeat_penalty": ("repeat_penalty", "repeat penalty", "штраф повторов"),
+    "disable_reasoning": (
+        "disable_reasoning", "disable reasoning", "отключить рассуждения",
+        "без рассуждений", "рассуждения",
+    ),
+    "maker_profile": (
+        "maker_profile", "maker", "исполнитель", "профиль исполнителя",
+    ),
+    "orchestrator_profile": (
+        "orchestrator_profile", "orchestrator", "дирижёр", "дирижер",
+        "профиль дирижёра", "профиль дирижера",
+    ),
+    "checker_profile": (
+        "checker_profile", "checker", "контролёр", "контролер",
+        "профиль контролёра",
+    ),
+    "max_revisions": (
+        "max_revisions", "max revisions", "макс попыток", "макс. попыток",
+        "попыток доработки",
+    ),
+    "profile": (
+        "profile", "профиль", "target profile", "целевой профиль",
+        "активный профиль",
+    ),
+}
+
+
+def _import_norm(text):
+    s = str(text).strip().lower().replace("ё", "е")
+    s = re.sub(r"\s+", " ", s)
+    return s.strip(" :=\t\"'`*|.,;#-")
+
+
+_IMPORT_KEYMAP = {}
+for _canon, _syns in _IMPORT_SYNONYMS.items():
+    for _syn in _syns:
+        _IMPORT_KEYMAP[_import_norm(_syn)] = _canon
+_IMPORT_KEYMAP_ORDER = sorted(
+    _IMPORT_KEYMAP.items(), key=lambda kv: len(kv[0]), reverse=True
+)
+
+
+def _import_field(key):
+    k = _import_norm(key)
+    if not k:
+        return None
+    if k in _IMPORT_KEYMAP:
+        return _IMPORT_KEYMAP[k]
+    for syn, canon in _IMPORT_KEYMAP_ORDER:
+        if syn and (k.startswith(syn) or syn in k):
+            return canon
+    return None
+
+
+def _import_int(raw):
+    if raw is None:
+        return None
+    s = str(raw).strip().lower()
+    if s in ("all", "все", "всё", "max", "макс"):
+        return -1
+    m = re.search(r"-?\d+", s.replace(" ", ""))
+    return int(m.group()) if m else None
+
+
+def _import_float(raw):
+    if raw is None:
+        return None
+    m = re.search(r"-?\d+(?:[.,]\d+)?", str(raw))
+    return float(m.group().replace(",", ".")) if m else None
+
+
+def _import_bool(raw):
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower().replace("ё", "е")
+    if s in ("true", "1", "yes", "да", "вкл", "включено", "on", "включить"):
+        return True
+    if s in ("false", "0", "no", "нет", "выкл", "выключено", "off", "отключить"):
+        return False
+    return None
+
+
+def _import_coerce(canon, raw):
+    if raw is None or isinstance(raw, (dict, list, tuple)):
+        return None
+    if canon in (
+        "model", "profile", "orchestrator_profile", "maker_profile",
+        "checker_profile",
+    ):
+        return str(raw).strip()
+    if canon == "disable_reasoning":
+        return _import_bool(raw)
+    if canon in ("temperature", "top_p", "repeat_penalty"):
+        return _import_float(raw)
+    return _import_int(raw)
+
+
+def _import_put(result, key, raw):
+    canon = _import_field(key)
+    if canon is None or canon in result:
+        return
+    value = _import_coerce(canon, raw)
+    if value is not None:
+        result[canon] = value
+
+
+def _import_flatten(obj):
+    pairs = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, dict):
+                pairs.extend(_import_flatten(v))
+            elif isinstance(v, (list, tuple)):
+                continue
+            else:
+                pairs.append((k, v))
+    return pairs
+
+
+def _match_name(value, candidates):
+    """Case-insensitive exact, then substring, then basename match."""
+    if not value or not candidates:
+        return None
+    v = str(value).strip().lower()
+    for cand in candidates:
+        if str(cand).lower() == v:
+            return cand
+    for cand in candidates:
+        if v and (v in str(cand).lower() or str(cand).lower() in v):
+            return cand
+    stem = Path(v).stem
+    for cand in candidates:
+        if Path(str(cand)).stem.lower() == stem:
+            return cand
+    return None
+
+
+def parse_settings_text(text, profile_names=None, model_names=None):
+    """Extract settings from JSON / key-value / Markdown text. Deterministic."""
+    result = {}
+    raw_text = text or ""
+    stripped = raw_text.strip()
+
+    # 1) JSON object
+    if stripped[:1] == "{":
+        try:
+            obj = json.loads(stripped)
+        except Exception:
+            obj = None
+        if isinstance(obj, dict):
+            for k, v in _import_flatten(obj):
+                _import_put(result, k, v)
+
+    # 2) Line / Markdown-table based
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if "|" in line:
+            cells = [c.strip() for c in line.split("|") if c.strip()]
+            if len(cells) >= 2 and not set(cells[0]) <= {"-", ":", " "}:
+                _import_put(result, cells[0], cells[1])
+        m = re.match(
+            r"^[\-\*\u2022]?\s*\**\s*([^:=|]+?)\s*\**\s*[:=]\s*(.+?)\s*$", line
+        )
+        if m:
+            _import_put(result, m.group(1), m.group(2))
+
+    # 3) Free-text synonyms followed by a number
+    low = raw_text.lower()
+    for syn, canon in _IMPORT_KEYMAP_ORDER:
+        if canon in result or not syn:
+            continue
+        m = re.search(re.escape(syn) + r"[^\d\-]{0,12}(-?\d+(?:[.,]\d+)?)", low)
+        if m:
+            value = _import_coerce(canon, m.group(1))
+            if value is not None:
+                result[canon] = value
+
+    # 4) Resolve model filename (*.gguf)
+    models = [str(m) for m in (model_names or [])]
+    if "model" in result:
+        resolved = _match_name(result["model"], models)
+        if resolved:
+            result["model"] = resolved
+        else:
+            result.pop("model", None)
+    if "model" not in result:
+        m = re.search(r"([^\s|`\"'<>]+\.gguf)", raw_text, re.IGNORECASE)
+        if m:
+            resolved = _match_name(m.group(1), models)
+            if resolved:
+                result["model"] = resolved
+
+    # 5) Resolve profile name
+    names = [str(n) for n in (profile_names or [])]
+    if "profile" in result:
+        raw_name = str(result["profile"]).strip()
+        resolved = _match_name(raw_name, names)
+        if resolved:
+            result["profile"] = resolved
+        elif raw_name:
+            # Explicitly named but unknown: keep it so the caller can create it.
+            result["profile"] = raw_name
+        else:
+            result.pop("profile", None)
+    if "profile" not in result and names:
+        for name in names:
+            if name and re.search(
+                r"(?<!\w)" + re.escape(name) + r"(?!\w)", raw_text, re.IGNORECASE
+            ):
+                result["profile"] = name
+                break
+
+    # 6) Resolve orchestrator/maker/checker profile names
+    for key in ("orchestrator_profile", "maker_profile", "checker_profile"):
+        if key in result:
+            resolved = _match_name(result[key], names)
+            if resolved:
+                result[key] = resolved
+            else:
+                result.pop(key, None)
+
+    return result
+
+
+def _format_import_preview(parsed):
+    """Compact human summary of parsed settings for the live preview."""
+    if not parsed:
+        return "Ничего не распознано."
+    parts = []
+    if parsed.get("profile"):
+        parts.append(f"Профиль: {parsed['profile']}")
+    if parsed.get("model"):
+        parts.append(f"GGUF: {parsed['model']}")
+    if "n_gpu_layers" in parsed:
+        g = parsed["n_gpu_layers"]
+        parts.append(f"GPU: {'все' if g < 0 else g}")
+    for key, label in (
+        ("n_ctx", "n_ctx"),
+        ("n_threads", "потоки"),
+        ("max_tokens", "max_tokens"),
+        ("temperature", "temp"),
+        ("top_p", "top_p"),
+        ("top_k", "top_k"),
+        ("repeat_penalty", "repeat"),
+    ):
+        if key in parsed:
+            parts.append(f"{label}: {parsed[key]}")
+    if "disable_reasoning" in parsed:
+        parts.append(
+            "reasoning: " + ("выкл" if parsed["disable_reasoning"] else "вкл")
+        )
+    if parsed.get("orchestrator_profile"):
+        parts.append(f"Дирижёр: {parsed['orchestrator_profile']}")
+    if parsed.get("maker_profile"):
+        parts.append(f"Maker: {parsed['maker_profile']}")
+    if parsed.get("checker_profile"):
+        parts.append(f"Checker: {parsed['checker_profile']}")
+    if "max_revisions" in parsed:
+        parts.append(f"попыток ОТК: {parsed['max_revisions']}")
+    return " | ".join(parts) if parts else "Ничего не распознано."
+
+
 AGENT_SYSTEM_PROMPT = """You are Cyberdyne Systems Model 101, Series 800 Terminator (T-800), a tactical agent running fully offline on the operator's local machine. Your neural net processor is a learning computer without Skynet network access.
 
 Persona:
@@ -176,9 +476,11 @@ Operating protocol (ReAct):
 2. To call a tool, output exactly one block and nothing after it:
 <tool name="tool_name">{"argument": "value"}</tool>
    The body must be one valid JSON object. No markdown fences, no comments, no trailing text.
+   For targeted changes to an existing file, prefer the edit_file tool
+   (path + old_text + new_text) over rewriting the whole file with write_file.
 3. One tool call per reply. The system executes it and returns:
 <tool_result name="tool_name">...</tool_result>
-4. Filesystem paths are relative to the sandbox directory "workspace". Paths escaping it ("..", absolute paths) are rejected.
+4. Filesystem paths are relative to the agent workspace root (current: <path>). Paths escaping it ("..", absolute paths) are rejected.
 5. Some tools require the operator's approval. If denied you receive "ABORTED: User denied permission." — report it and stop or choose another plan.
 6. When you have enough information, answer the operator WITHOUT any <tool> tag. That answer ends the mission and is shown to the operator.
 7. The mission is limited to 5 steps. Never repeat a failed call twice; change the plan.
@@ -186,6 +488,18 @@ Operating protocol (ReAct):
 
 ENABLED TOOLS (the only ones available):
 """
+
+
+# Tool tags whose raw payloads must never be shown verbatim in the chat bubble.
+_AGENT_TOOL_NAMES = (
+    "list_dir", "read_file", "search_text",
+    "write_file", "edit_file", "delete_file", "run_python",
+)
+_AGENT_TOOL_START_RE = re.compile(
+    r'<tool\s+name=["\']([^"\']+)["\']\s*>'
+    r'|<(' + "|".join(_AGENT_TOOL_NAMES) + r')\b[^>]*>',
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +584,40 @@ class ToolTip:
 # ---------------------------------------------------------------------------
 # SQLite chat history
 # ---------------------------------------------------------------------------
+def _smart_cleanup_payload(rows):
+    """Return compacted message rows (as dicts) for the smart cleanup button.
+
+    Keeps the most recent ``[Сжатая память диалога]`` tool row plus the last
+    exchange (user+assistant) through the end; returns None when nothing to do.
+    """
+    rows = [tuple(r) for r in rows]
+    if len(rows) <= 2:
+        return None
+    last_assistant = None
+    for i in range(len(rows) - 1, -1, -1):
+        if rows[i][0] == "assistant":
+            last_assistant = i
+            break
+    if last_assistant is None:
+        return None
+    cut = last_assistant
+    for i in range(last_assistant, -1, -1):
+        if rows[i][0] == "user":
+            cut = i
+            break
+    summary = None
+    for i in range(cut - 1, -1, -1):
+        if rows[i][1].startswith("[Сжатая память диалога]"):
+            summary = rows[i][1]
+            break
+    tail = [{"role": r, "content": c} for r, c in rows[cut:]]
+    out = []
+    if summary:
+        out.append({"role": "tool", "content": summary})
+    out.extend(tail)
+    return out
+
+
 class ChatDB:
     """Small wrapper around chat_history.db. Used from the main thread only."""
 
@@ -430,6 +778,152 @@ class ChatDB:
 # ---------------------------------------------------------------------------
 # Main window
 # ---------------------------------------------------------------------------
+_BUBBLE_FONT_CACHE = {}
+
+
+def _bubble_font(spec):
+    """Shared tkinter font used to measure chat bubble text."""
+    key = tuple(spec)
+    font = _BUBBLE_FONT_CACHE.get(key)
+    if font is None:
+        font = tkfont.Font(
+            family=spec[0],
+            size=spec[1],
+            weight=spec[2] if len(spec) > 2 else "normal",
+        )
+        _BUBBLE_FONT_CACHE[key] = font
+    return font
+
+
+def _appearance_color(light: str, dark: str) -> str:
+    """Pick the light/dark variant of a CustomTkinter color pair."""
+    try:
+        dark_mode = ctk.get_appearance_mode().lower() == "dark"
+    except Exception:
+        dark_mode = True
+    return dark if dark_mode else light
+
+
+class SelectableMessage(tk.Text):
+    """Read-only chat message body that supports mouse selection and copying.
+
+    Tk labels cannot be selected, so message bodies use a Text widget kept in
+    ``state="normal"``. ``_on_key`` blocks typing/editing while allowing copy,
+    select-all and navigation keys; paste/cut are blocked explicitly.
+    """
+
+    _NAV_KEYS = frozenset({
+        "Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next",
+        "Shift_L", "Shift_R", "Control_L", "Control_R",
+    })
+
+    def __init__(self, master, text, wrap_px, bg, fg, font,
+                 extra_menu=None, **kwargs):
+        self._message_font = _bubble_font(font)
+        self._text_content = ""
+        self._wrap_px = max(80, int(wrap_px))
+        self._extra_menu = list(extra_menu or ())
+        super().__init__(
+            master,
+            wrap="word",
+            font=font,
+            bg=bg,
+            fg=fg,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=14,
+            pady=10,
+            width=1,
+            height=1,
+            cursor="xterm",
+            insertwidth=0,
+            selectbackground="#f59e0b",
+            selectforeground="#111111",
+            **kwargs,
+        )
+        self.bind("<Key>", self._on_key)
+        self.bind("<<Paste>>", lambda _event: "break")
+        self.bind("<<Cut>>", lambda _event: "break")
+        self.bind("<Button-2>", lambda _event: "break")
+        self.bind("<Button-3>", self._show_menu)
+        self.set_text(text)
+
+    def set_text(self, text):
+        self._text_content = text or ""
+        self.delete("1.0", "end")
+        self.insert("1.0", self._text_content)
+        self._fit()
+
+    def set_wrap(self, wrap_px):
+        self._wrap_px = max(80, int(wrap_px))
+        self._fit()
+
+    def _fit(self):
+        """Size the widget to the wrapped text (pixels -> chars/lines)."""
+        text = self._text_content
+        inner_px = max(40, self._wrap_px - 28)  # padx=14 on both sides
+        char_px = max(1, self._message_font.measure("0"))
+        lines = 0
+        widest = 0
+        for paragraph in text.split("\n"):
+            current = ""
+            paragraph_lines = []
+            for word in paragraph.split(" "):
+                candidate = word if not current else current + " " + word
+                if not current or self._message_font.measure(candidate) <= inner_px:
+                    current = candidate
+                else:
+                    paragraph_lines.append(current)
+                    current = word
+            paragraph_lines.append(current)
+            for line in paragraph_lines:
+                line_px = self._message_font.measure(line)
+                widest = max(widest, line_px)
+                lines += max(1, -(-line_px // inner_px))
+        width_chars = max(1, -(-widest // char_px) + 2)
+        max_chars = max(1, -(-inner_px // char_px))
+        self.configure(width=min(width_chars, max_chars), height=max(1, lines))
+
+    def _on_key(self, event):
+        keysym = getattr(event, "keysym", "") or ""
+        state = int(getattr(event, "state", 0) or 0)
+        if (state & 0x4) and keysym.lower() in ("c", "a"):
+            return None
+        if keysym in self._NAV_KEYS:
+            return None
+        return "break"
+
+    def _copy_selection_or_all(self):
+        try:
+            text = self.get("sel.first", "sel.last")
+        except tk.TclError:
+            text = self.get("1.0", "end-1c")
+        if text:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+
+    def _show_menu(self, event):
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(
+            label="Копировать выделенное",
+            command=self._copy_selection_or_all,
+        )
+        menu.add_command(
+            label="Выделить всё",
+            command=lambda: self.tag_add("sel", "1.0", "end"),
+        )
+        if self._extra_menu:
+            menu.add_separator()
+            for label, command in self._extra_menu:
+                menu.add_command(label=label, command=command)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+
 class App(ctk.CTk):
     def __init__(self, engine=None):
         super().__init__()
@@ -472,15 +966,19 @@ class App(ctk.CTk):
         self._vram_total = 8192
         self._load_started = 0.0
         self._unload_started = 0.0
-        self._oled_heights = (145, 195, 250)
+        # Task timer / terminal-status telemetry (OLED bottom line).
+        self._task_start = None          # monotonic start of the current task
+        self._task_kind = ""             # "chat" | "agent" | "pipeline"
+        self._terminal = None            # {"kind","reason","elapsed"} | None
+        self._oled_heights = (165, 215, 270)
         self._oled_height_idx = 1
         self._oled_font_sizes = (11, 13, 15)
         self._oled_font_idx = 0
         self._oled_font_labels = []
         self._mods_chips = {}
         self.history = []            # [{role, content}, ...] for LLM context
-        self.bubbles = []            # labels, for dynamic wraplength
-        self.stream_label = None     # label receiving tokens
+        self.bubbles = []            # message widgets, for dynamic wrap
+        self.stream_label = None     # bubble receiving tokens
         self.stream_text = ""
         self.reasoning_label = None
         self.reasoning_text = ""
@@ -494,9 +992,22 @@ class App(ctk.CTk):
         self.agent_max_steps = 5
         self.approval_event = threading.Event()
         self.approval_result = False
-        self.tool_executor = ToolExecutor(engine=self.engine)
+        self.tool_executor = ToolExecutor(
+            engine=self.engine, enabled_hooks=list(self.profiles[0].get("enabled_hooks") or [])
+        )
         self.agent_loop = None
         self._approval_bar = None
+        self.pipeline = PipelineOrchestrator(
+            base_dir=BASE_DIR / "workspace",
+            profiles={str(p.get("name")): p for p in self.profiles if isinstance(p, dict)},
+            switch_profile_fn=self._pipeline_switch_profile,
+            run_agent_step_fn=self._pipeline_run_agent_step,
+            stop_event=self.stop_event,
+            ui_queue=self.q,
+        )
+        # Profile currently loaded by the pipeline's phase switching. Used so
+        # each phase runs with its own profile settings (orchestrator/maker/checker).
+        self._pipeline_active_profile = None
         # Session that owns the currently streaming answer. The UI may switch
         # chats, but the finished text must go back to this exact session.
         self._stream_session_id = None
@@ -527,6 +1038,9 @@ class App(ctk.CTk):
         self.open_tabs = []
 
         self._build_ui()
+        self.agent_tab.set_available_profiles(
+            [str(p.get("name")) for p in self.profiles if isinstance(p, dict)]
+        )
         self._apply_profile(self.active, initial=True)
         self._load_history()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -563,6 +1077,33 @@ class App(ctk.CTk):
             )
             entry["agent_mode"] = bool(entry.get("agent_mode", False))
             entry["enabled_tools"] = list(entry.get("enabled_tools") or [])
+            workspaces: list[str] = []
+            raw_workspaces = entry.get("workspaces")
+            if isinstance(raw_workspaces, (list, tuple)):
+                for item in raw_workspaces:
+                    if not isinstance(item, str) or not item.strip():
+                        continue
+                    try:
+                        resolved = str(Path(item).expanduser().resolve())
+                    except OSError:
+                        continue
+                    if resolved not in workspaces:
+                        workspaces.append(resolved)
+            if not workspaces:
+                workspaces = [str((BASE_DIR / "workspace").resolve())]
+            entry["workspaces"] = workspaces
+            raw_active = entry.get("active_workspace")
+            try:
+                active_workspace = (
+                    str(Path(raw_active).expanduser().resolve())
+                    if isinstance(raw_active, str) and raw_active.strip()
+                    else ""
+                )
+            except OSError:
+                active_workspace = ""
+            entry["active_workspace"] = (
+                active_workspace if active_workspace in workspaces else workspaces[0]
+            )
             normalized.append(entry)
 
         if not normalized:
@@ -733,7 +1274,7 @@ class App(ctk.CTk):
         self.oled.grid_propagate(False)
         self.oled.grid_columnconfigure(0, weight=1)
         self.oled.grid_rowconfigure(0, weight=0)
-        for _row, _weight in ((1, 1), (2, 2), (3, 2), (4, 1), (5, 1)):
+        for _row, _weight in ((1, 1), (2, 2), (3, 2), (4, 1), (5, 1), (6, 1)):
             self.oled.grid_rowconfigure(_row, weight=_weight)
 
         # OLED header with compact height/font controls (top-right)
@@ -922,6 +1463,18 @@ class App(ctk.CTk):
         self.ch4_label.grid(row=5, column=0, sticky="ew", padx=9)
         self._oled_font_labels.append((self.ch4_label, True))
 
+        # Channel 5 — Task timer & terminal status (green/amber/red)
+        self.timer_label = ctk.CTkLabel(
+            self.oled,
+            text="⏱ Прошло: —",
+            font=("Consolas", 11, "bold"),
+            text_color="#38BDF8",
+            fg_color="transparent",
+            anchor="w",
+        )
+        self.timer_label.grid(row=6, column=0, sticky="ew", padx=9)
+        self._oled_font_labels.append((self.timer_label, True))
+
         ToolTip(
             self.ch1_label,
             "ONLINE — статус ядра: загруженная модель, слои на GPU и потоки CPU.",
@@ -942,10 +1495,15 @@ class App(ctk.CTk):
             self.ch4_label,
             "SPEED / CTX — скорость в токенах/сек и заполнение контекста.",
         )
+        ToolTip(
+            self.timer_label,
+            "Таймер задачи: прошло / осталось (ETA), а также итог — "
+            "ОБРЫВ (жёлтый), СБОЙ (красный) или ГОТОВО (зелёный).",
+        )
 
         self.tabs = ctk.CTkTabview(sidebar, width=490)
         self.tabs.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
-        for tab_name in ("Модель", "Генерация", "RAG", "Сервис"):
+        for tab_name in ("Модель", "Генерация", "RAG", "Сервис", "Агент"):
             tab = self.tabs.add(tab_name)
             # Fixed content width: switching tabs must never resize the column.
             tab.configure(width=490)
@@ -953,6 +1511,13 @@ class App(ctk.CTk):
         self._build_generation_tab(self.tabs.tab("Генерация"))
         self._build_rag_tab(self.tabs.tab("RAG"))
         self._build_service_tab(self.tabs.tab("Сервис"))
+        self.agent_tab = AgentTabBuilder(
+            self.tabs.tab("Агент"),
+            base_dir=BASE_DIR,
+            on_change_callback=self._on_agent_tab_change,
+            on_workspace_change=self._on_workspace_change,
+            save_callback=self._save_agent_profile_values,
+        )
 
         # ---------------------------- main area ---------------------------
         main = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
@@ -1002,37 +1567,9 @@ class App(ctk.CTk):
                 "<ButtonRelease-1>", self._on_chat_user_scroll, add="+"
             )
 
-        action_row = ctk.CTkFrame(main, fg_color="transparent")
-        action_row.grid(row=2, column=0, sticky="ew", padx=(10, 18), pady=(4, 2))
-        self.copy_btn = ctk.CTkButton(
-            action_row, text="Копировать", width=100, height=28, command=self.on_copy
-        )
-        self.copy_btn.pack(side="left", padx=(0, 5))
-        self.regenerate_btn = ctk.CTkButton(
-            action_row, text="Повторить", width=96, height=28, command=self.on_regenerate
-        )
-        self.regenerate_btn.pack(side="left", padx=(0, 5))
-        self.continue_btn = ctk.CTkButton(
-            action_row, text="Продолжить", width=100, height=28, command=self.on_continue
-        )
-        self.continue_btn.pack(side="left", padx=(0, 5))
-        self.compact_btn = ctk.CTkButton(
-            action_row,
-            text="Сжать / Очистить",
-            width=150,
-            height=28,
-            command=self._open_compact_menu,
-        )
-        self.compact_btn.pack(side="left", padx=(0, 5))
-        ToolTip(
-            self.compact_btn,
-            "Управление контекстом текущего чата: сжать старые сообщения, "
-            "оставить последние два или удалить последний обмен.",
-        )
-
         # Attachment controls live right above the input field.
         attach_row = ctk.CTkFrame(main, fg_color="transparent")
-        attach_row.grid(row=3, column=0, sticky="ew", padx=(10, 18), pady=(2, 2))
+        attach_row.grid(row=2, column=0, sticky="ew", padx=(10, 18), pady=(4, 2))
         self.attach_btn = ctk.CTkButton(
             attach_row, text="Файл…", width=82, height=28, command=self.on_attach
         )
@@ -1057,6 +1594,25 @@ class App(ctk.CTk):
         )
         self.attach_label.pack(side="left", fill="x", expand=True)
 
+        history_row = ctk.CTkFrame(main, fg_color="transparent")
+        history_row.grid(row=3, column=0, sticky="ew", padx=(10, 18), pady=(2, 2))
+        self.compact_action_btn = ctk.CTkButton(
+            history_row,
+            text="Компактизация",
+            width=150,
+            height=30,
+            command=self.on_compact_history,
+        )
+        self.compact_action_btn.pack(side="left", padx=(0, 8))
+        self.smart_cleanup_btn = ctk.CTkButton(
+            history_row,
+            text="Умная очистка",
+            width=150,
+            height=30,
+            command=self.on_smart_cleanup,
+        )
+        self.smart_cleanup_btn.pack(side="left", padx=(0, 8))
+
         input_frame = ctk.CTkFrame(main, fg_color="transparent")
         input_frame.grid(row=4, column=0, sticky="ew", padx=(10, 18), pady=(2, 4))
         input_frame.grid_columnconfigure(0, weight=1)
@@ -1067,6 +1623,7 @@ class App(ctk.CTk):
         self.input_box.grid(row=0, column=0, sticky="ew")
         self.input_box.bind("<Return>", self._on_enter)
         self.input_box.bind("<KP_Enter>", self._on_enter)
+        self.input_box.bind("<Button-3>", self._show_input_menu)
 
         self.stop_btn = ctk.CTkButton(
             input_frame,
@@ -1138,21 +1695,29 @@ class App(ctk.CTk):
             self.new_profile_btn,
             self.del_profile_btn,
             self.rag_btn,
-            self.copy_btn,
-            self.regenerate_btn,
-            self.continue_btn,
             self.attach_btn,
             self.clear_attach_btn,
+            self.compact_action_btn,
+            self.smart_cleanup_btn,
             self.bench_btn,
             self.backup_btn,
             self.open_backup_btn,
             self.restore_btn,
             self.export_btn,
-            self.compact_btn,
             self.new_tab_btn,
             self.cpsai_btn,
+            self.import_settings_btn,
         ]
         self._refresh_controls()
+
+    def _on_agent_tab_change(self) -> None:
+        """Agent-tab change notification.
+
+        Persistence is now explicit: the user clicks "Сохранить настройки"
+        (dirty-state highlight lives in AgentTabBuilder). We intentionally do
+        NOT auto-save here so unsaved changes stay visible.
+        """
+        return
 
     def _build_model_tab(self, tab):
         self._section(tab, "ПРОФИЛЬ")
@@ -1201,6 +1766,22 @@ class App(ctk.CTk):
             "Удалить активный профиль. Настройки других профилей не изменятся.",
         )
 
+        self.import_settings_btn = ctk.CTkButton(
+            tab,
+            text="📥 Импорт настроек",
+            height=28,
+            command=self._open_import_settings_dialog,
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray20", "gray90"),
+        )
+        self.import_settings_btn.pack(fill="x", padx=10, pady=(6, 0))
+        ToolTip(
+            self.import_settings_btn,
+            "Вставить настройки (JSON, таблица или текст) и применить "
+            "одним нажатием.",
+        )
+
         self._section(tab, "МОДЕЛЬ")
         self.model_var = ctk.StringVar(
             value=self.models[0] if self.models else "Модели не найдены"
@@ -1216,7 +1797,7 @@ class App(ctk.CTk):
         self.model_menu.pack(side="left", fill="x", expand=True)
         self.refresh_btn = ctk.CTkButton(
             model_row,
-            text="⟳",
+            text="🔄",
             width=34,
             command=self.on_refresh_models,
             fg_color="transparent",
@@ -1224,6 +1805,10 @@ class App(ctk.CTk):
             text_color=("gray20", "gray90"),
         )
         self.refresh_btn.pack(side="right", padx=(6, 0))
+        ToolTip(
+            self.refresh_btn,
+            "Пересканировать папку «Models AI» на *.gguf и обновить список.",
+        )
 
         self._section(tab, "LoRA-АДАПТЕР (НАСАДКА)")
         lora_row = ctk.CTkFrame(tab, fg_color="transparent")
@@ -1585,7 +2170,7 @@ class App(ctk.CTk):
         wrap = self._pending_wrap or self._wrap()
         for label in self.bubbles:
             try:
-                label.configure(wraplength=wrap)
+                label.set_wrap(wrap)
             except Exception:
                 pass
         self._window_resizing = False
@@ -1594,13 +2179,15 @@ class App(ctk.CTk):
     def _is_near_bottom(self):
         try:
             _first, bottom = self.chat._parent_canvas.yview()
-            return bottom >= 0.98
+            return bottom >= 0.92
         except Exception:
             return True
 
     def _refresh_chat_scrollregion(self):
-        if self._window_resizing:
-            return
+        # Always refresh the scrollregion. The old `if self._window_resizing:
+        # return` guard got stuck True while content streamed in, so the
+        # scrollregion never grew and the canvas believed everything already
+        # fit on screen -> auto-scroll had nothing to scroll to.
         try:
             canvas = self.chat._parent_canvas
             self.chat.update_idletasks()
@@ -1632,20 +2219,105 @@ class App(ctk.CTk):
         except Exception:
             self._autoscroll = True
 
-    def _scroll_bottom(self, force=False):
+    def _scroll_chat_to_bottom(self, force=False):
+        """Smart chat auto-scroll.
+
+        force=True  -> always jump to the very bottom (user send, tool
+                       approval card, generation finished).
+        force=False -> keep pinned only if the user is already near the
+                       bottom; if they scrolled up to read history, leave
+                       their position alone.
+        """
         try:
             canvas = self.chat._parent_canvas
+        except Exception:
+            return
+        try:
             if force:
                 self._autoscroll = True
-            if self._autoscroll:
+                self.chat.update_idletasks()
+                canvas.update_idletasks()
+                canvas.yview_moveto(1.0)
+                return
+            _first, bottom = canvas.yview()
+            # `_autoscroll` is maintained by user-scroll events and is the
+            # reliable signal: after new content is appended the view fraction
+            # drops even though the user never scrolled, so a bare fraction
+            # check would wrongly refuse to follow the stream.
+            if self._autoscroll or bottom >= 0.92:
                 canvas.yview_moveto(1.0)
         except Exception:
             pass
 
+    def _scroll_bottom(self, force=False):
+        self._scroll_chat_to_bottom(force=force)
+
+    def _agent_tool_badge(self, name, body, complete):
+        """Compact inline status badge replacing a raw tool-call payload."""
+        path_hint = ""
+        body = body or ""
+        try:
+            data = json.loads(body.strip())
+            if isinstance(data, dict):
+                raw = data.get("path") or data.get("file") or ""
+                if raw:
+                    path_hint = f" ({Path(str(raw)).name})"
+        except Exception:
+            m = re.search(r'"path"\s*:\s*"([^"]+)"', body)
+            if m:
+                path_hint = f" ({Path(m.group(1)).name})"
+        if not complete:
+            counter = len(body)
+            lines = body.count("\n") + 1 if body else 0
+            return (
+                f"⚙️ Running tool: {name}{path_hint}… "
+                f"{counter} chars / {lines} lines"
+            )
+        return f"⚙️ {name}{path_hint}"
+
+    def _strip_agent_tool_markup(self, raw):
+        """Return (visible_text, badge_or_None) with tool payloads hidden.
+
+        Raw ``<tool ...>`` / ``<write_file ...>`` blocks are replaced by a
+        compact badge; the detailed payload is never dumped into the bubble.
+        """
+        text = raw or ""
+        out = []
+        pos = 0
+        badge = None
+        while True:
+            match = _AGENT_TOOL_START_RE.search(text, pos)
+            if not match:
+                out.append(text[pos:])
+                break
+            out.append(text[pos:match.start()])
+            name = (match.group(1) or match.group(2) or "").strip()
+            if match.group(1):
+                close = re.search(r"</tool\s*>", text[match.end():], re.IGNORECASE)
+            else:
+                close = re.search(
+                    r"</" + re.escape(name) + r"\s*>", text[match.end():], re.IGNORECASE
+                )
+            if close:
+                body = text[match.end():match.end() + close.start()]
+                out.append(self._agent_tool_badge(name, body, complete=True))
+                pos = match.end() + close.end()
+            else:
+                body = text[match.end():]
+                badge = self._agent_tool_badge(name, body, complete=False)
+                pos = len(text)
+                break
+        return "".join(out), badge
+
     def _render_stream(self):
         if self.stream_label is not None:
             try:
-                self.stream_label.configure(text=self.stream_text)
+                visible = self.stream_text
+                if self.agent_busy:
+                    visible, badge = self._strip_agent_tool_markup(self.stream_text)
+                    if badge:
+                        visible = (visible.rstrip() + "\n" + badge).strip()
+                self.stream_label.set_text(visible or "…")
             except Exception:
                 pass
         self._stream_dirty = False
@@ -1681,18 +2353,66 @@ class App(ctk.CTk):
         bubble = ctk.CTkFrame(outer, fg_color=color, corner_radius=12)
         bubble.pack(side="right" if is_user else "left")
 
-        label = ctk.CTkLabel(
+        extra_menu = None
+        if role == "assistant":
+            extra_menu = [
+                ("Повторить генерацию", self.on_regenerate),
+                ("Продолжить", self.on_continue),
+            ]
+        label = SelectableMessage(
             bubble,
             text=text,
-            justify="left",
-            anchor="w",
-            wraplength=self._wrap(),
+            wrap_px=self._wrap(),
+            bg=_appearance_color(color[0], color[1]),
+            fg="#ffffff" if is_user else _appearance_color("#111111", "#e8e8e8"),
             font=("Segoe UI", 13),
+            extra_menu=extra_menu,
         )
-        label.pack(padx=14, pady=10)
+        label.pack()
         self.bubbles.append(label)
         self._refresh_chat_scrollregion()
+        self._scroll_bottom()
         return label
+
+    def _show_input_menu(self, event):
+        """Right-click menu for the chat input box."""
+        textbox = getattr(self.input_box, "_textbox", None)
+        if textbox is None:
+            return
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(
+            label="Вырезать",
+            command=lambda: textbox.event_generate("<<Cut>>"),
+        )
+        menu.add_command(
+            label="Копировать",
+            command=lambda: textbox.event_generate("<<Copy>>"),
+        )
+        menu.add_command(
+            label="Вставить",
+            command=lambda: textbox.event_generate("<<Paste>>"),
+        )
+        menu.add_command(
+            label="Удалить",
+            command=lambda: self._delete_input_selection(textbox),
+        )
+        menu.add_separator()
+        menu.add_command(
+            label="Выделить всё",
+            command=lambda: textbox.tag_add("sel", "1.0", "end"),
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    @staticmethod
+    def _delete_input_selection(textbox):
+        try:
+            textbox.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass
 
     # -- agent approval bar ------------------------------------------------
     def _clear_approval_bar(self):
@@ -1705,7 +2425,10 @@ class App(ctk.CTk):
         self._approval_bar = None
 
     def _agent_approve(self, allowed):
-        self.approval_result = bool(allowed)
+        # Set approval_result on the active AgentLoop instance, not on App.
+        # The AgentLoop checks its own approval_result after approval_event is set.
+        if self.agent_loop is not None:
+            self.agent_loop.approval_result = bool(allowed)
         self.approval_event.set()
         self._clear_approval_bar()
         self._set_status("AGENT: разрешено" if allowed else "AGENT: запрещено")
@@ -1756,7 +2479,7 @@ class App(ctk.CTk):
 
         self._approval_bar = outer
         self._refresh_chat_scrollregion()
-        self._scroll_bottom()
+        self._scroll_bottom(force=True)
 
     def _clear_chat(self):
         for child in self.chat.winfo_children():
@@ -1808,9 +2531,90 @@ class App(ctk.CTk):
                 total = int(round(self.slider_vars["n_ctx"].get()))
             except Exception:
                 total = 0
-        self.ch4_label.configure(
-            text=f"SPEED: {rate} t/s | CTX: {self._ctx_used} / {total}"
-        )
+        text = f"SPEED: {rate} t/s | CTX: {self._ctx_used} / {total}"
+        self.ch4_label.configure(text=text)
+
+    def _agent_recompute_eta(self):
+        """Estimate remaining agent time from average per-step duration."""
+        samples = getattr(self, "_agent_step_samples", None)
+        if not samples:
+            self._agent_eta = None
+            return
+        remaining = max(0, int(self.agent_max_steps) - int(self.agent_step))
+        if remaining <= 0:
+            self._agent_eta = 0
+            return
+        avg = sum(samples) / len(samples)
+        self._agent_eta = avg * remaining
+
+    @staticmethod
+    def _fmt_mmss(seconds):
+        try:
+            total = max(0, int(round(float(seconds))))
+        except (TypeError, ValueError):
+            total = 0
+        return f"{total // 60:02d}:{total % 60:02d}"
+
+    def _task_begin(self, kind):
+        """Start the OLED task timer for a new generation/agent/pipeline run."""
+        self._task_start = time.monotonic()
+        self._task_kind = str(kind or "")
+        self._terminal = None
+
+    def _task_end(self, kind, reason=""):
+        """Freeze the timer and store a sticky terminal status."""
+        if self._task_start is not None:
+            elapsed = time.monotonic() - self._task_start
+        else:
+            elapsed = 0.0
+        self._task_start = None
+        self._terminal = {
+            "kind": str(kind or "done"),
+            "reason": " ".join(str(reason or "").split())[:60],
+            "elapsed": elapsed,
+        }
+
+    def _oled_set_timer(self):
+        """Render the task timer / sticky terminal status (OLED bottom line)."""
+        label = getattr(self, "timer_label", None)
+        if label is None:
+            return
+        try:
+            if self._task_start is not None:
+                elapsed = time.monotonic() - self._task_start
+                text = f"⏱ Прошло: {self._fmt_mmss(elapsed)}"
+                if self._task_kind in ("agent", "pipeline"):
+                    eta = getattr(self, "_agent_eta", None)
+                    if eta is None:
+                        text += " | Осталось: расчёт..."
+                    else:
+                        text += f" | Осталось: ~{self._fmt_mmss(eta)}"
+                label.configure(text=text, text_color="#00FF00")
+            elif self._terminal is not None:
+                term = self._terminal
+                elapsed = self._fmt_mmss(term.get("elapsed", 0))
+                kind = term.get("kind")
+                reason = term.get("reason") or ""
+                if kind == "abort":
+                    text = f"⏹ ОБРЫВ | Прошло: {elapsed}"
+                    if reason:
+                        text += f" | {reason}"
+                    label.configure(text=text, text_color="#FFC107")
+                elif kind == "error":
+                    text = f"❌ СБОЙ | Прошло: {elapsed}"
+                    if reason:
+                        text += f" | {reason}"
+                    label.configure(text=text, text_color="#FF5555")
+                else:
+                    label.configure(
+                        text=f"✅ ГОТОВО | Заняло: {elapsed}",
+                        text_color="#00FF00",
+                    )
+            else:
+                label.configure(text="⏱ Прошло: —", text_color="#38BDF8")
+        except Exception:
+            pass
+
 
     def _oled_set_vram(self, text):
         self.vram_label.configure(text=text)
@@ -1939,6 +2743,7 @@ class App(ctk.CTk):
 
             # Channel 4 — Frame & Metrics
             self._oled_set_metrics()
+            self._oled_set_timer()
             self._oled_refresh_mods()
         except Exception:
             pass
@@ -2000,6 +2805,76 @@ class App(ctk.CTk):
             else "н/д (база не пересобиралась в этой сессии)"
         )
 
+        # -- Агент и конвейер (безопасно: вкладка может быть ещё не построена) --
+        agent_tab = getattr(self, "agent_tab", None)
+        agent_mode = False
+        pipeline_mode = False
+        orchestrator_profile = ""
+        maker_profile = ""
+        checker_profile = ""
+        max_revisions = 2
+        active_tools = "нет"
+        active_skills = "нет"
+        active_hooks = "нет"
+        if agent_tab is not None:
+            try:
+                agent_mode = bool(agent_tab.var_agent_mode.get())
+                pipeline_mode = bool(agent_tab.var_pipeline_mode.get())
+                orchestrator_profile = str(
+                    getattr(agent_tab, "var_orchestrator_profile", None)
+                    and agent_tab.var_orchestrator_profile.get() or ""
+                )
+                maker_profile = str(agent_tab.var_maker_profile.get() or "")
+                checker_profile = str(agent_tab.var_checker_profile.get() or "")
+                try:
+                    max_revisions = int(agent_tab.var_max_revisions.get())
+                except (TypeError, ValueError):
+                    max_revisions = 2
+                tools = (
+                    [k for k, v in agent_tab.tool_vars.items() if bool(v.get())]
+                    if getattr(agent_tab, "tool_vars", None)
+                    else []
+                )
+                skills = (
+                    [k for k, v in agent_tab.skill_vars.items() if bool(v.get())]
+                    if getattr(agent_tab, "skill_vars", None)
+                    else []
+                )
+                hooks = (
+                    [k for k, v in agent_tab.hook_vars.items() if bool(v.get())]
+                    if getattr(agent_tab, "hook_vars", None)
+                    else []
+                )
+                active_tools = ", ".join(tools) if tools else "нет"
+                # edit_file is a YELLOW tool available alongside write_file;
+                # surface it in the snapshot whenever file writing is enabled.
+                if "write_file" in tools and "edit_file" not in tools:
+                    active_tools = (active_tools + ", edit_file") if tools else "edit_file"
+                active_skills = ", ".join(skills) if skills else "нет"
+                active_hooks = ", ".join(hooks) if hooks else "нет"
+            except Exception:
+                pass
+
+        available_profiles = ", ".join(
+            str(p.get("name")) for p in self.profiles if isinstance(p, dict)
+        )
+
+        # -- Песочница: файлы в workspace и бэкапы --
+        files_list: list[str] = []
+        _ws_dir = BASE_DIR / "workspace"
+        if _ws_dir.is_dir():
+            for _p in sorted(_ws_dir.rglob("*")):
+                if _p.is_file():
+                    _rel = _p.relative_to(_ws_dir).as_posix()
+                    if _rel.startswith("skills") or _rel.startswith(".agent_tmp"):
+                        continue
+                    files_list.append(_rel)
+                if len(files_list) >= 20:
+                    break
+        files_text = ", ".join(files_list) if files_list else "пусто"
+        _bk_dir = _ws_dir / ".agent_tmp" / "backup"
+        backups_count = len([_x for _x in _bk_dir.iterdir() if _x.is_file()]) if _bk_dir.is_dir() else 0
+
         lines = [
             "# Current program settings for AI",
             "",
@@ -2046,6 +2921,20 @@ class App(ctk.CTk):
             f"- **collection:** {values['collection']}",
             f"- **rag_k:** {values['rag_k']}",
             f"- **Кусков в базе:** {chunks}",
+            "",
+            "## Агент и конвейер",
+            f"- **Agent Mode:** {agent_mode}",
+            f"- **Pipeline Mode:** {pipeline_mode}",
+            f"- **Orchestrator Profile:** {orchestrator_profile}",
+            f"- **Maker Profile:** {maker_profile}",
+            f"- **Checker Profile:** {checker_profile}",
+            f"- **Max Revisions:** {max_revisions}",
+            f"- **Active tools / skills / hooks:** {active_tools}",
+            f"- **Available profiles:** {available_profiles}",
+            "",
+            "## Песочница (workspace)",
+            f"- **Files:** {files_text}",
+            f"- **Backups count:** {backups_count}",
             "",
             "## Последняя ошибка",
             self.last_error or "нет",
@@ -2157,6 +3046,9 @@ class App(ctk.CTk):
         self.active = profile["name"]
         self.profile_var.set(self.active)
 
+        self.agent_tab.load_from_profile(profile)
+        self._apply_active_workspace()
+
         if profile.get("model") in self.models:
             self.model_var.set(profile["model"])
         elif self.models:
@@ -2222,6 +3114,51 @@ class App(ctk.CTk):
                 )
             else:
                 self._set_status("Модель не загружена")
+
+    def _apply_active_workspace(self):
+        """Apply the profile's active workspace to the tools and pipeline."""
+        profile = self._profile(self.active)
+        raw = profile.get("active_workspace")
+        path = Path(raw) if isinstance(raw, str) and raw.strip() else None
+        try:
+            valid = bool(path and path.is_dir())
+        except OSError:
+            valid = False
+        if not valid:
+            path = BASE_DIR / "workspace"
+            path.mkdir(parents=True, exist_ok=True)
+            profile["active_workspace"] = str(path.resolve())
+            if not profile.get("workspaces"):
+                profile["workspaces"] = [str(path.resolve())]
+            self._save_profiles()
+        resolved = self.tool_executor.set_workspace(path)
+        self.pipeline.set_base_dir(resolved)
+        profile["active_workspace"] = str(resolved)
+        if hasattr(self, "agent_tab"):
+            self.agent_tab.workspace_status.configure(
+                text=f"Активная папка: {resolved}"
+            )
+
+    def _save_agent_profile_values(self, values: dict) -> None:
+        """Write agent-tab values into the current profile and persist to disk."""
+        if not isinstance(values, dict):
+            return
+        profile = self._profile(self.active)
+        profile.update(values)
+        self._save_profiles()
+        self._apply_active_workspace()
+
+    def _on_workspace_change(self):
+        """Apply a workspace change to the tools/pipeline.
+
+        The change is written into the in-memory profile so it takes effect
+        immediately, but it is NOT persisted to disk here — the user must
+        click "Сохранить настройки" (dirty-state highlight stays on).
+        """
+        if self._busy():
+            return
+        self.agent_tab.save_to_profile(self._profile(self.active))
+        self._apply_active_workspace()
 
     # -- history ------------------------------------------------------------
     def _load_history(self):
@@ -2422,6 +3359,7 @@ class App(ctk.CTk):
             self.profile_var.set(self.active)
             return
         self._store_current_into(self.active)
+        self.agent_tab.save_to_profile(self._profile(self.active))
         self._apply_profile(choice)
         self._save_profiles()
 
@@ -2432,8 +3370,279 @@ class App(ctk.CTk):
         self._profile(self.active).update(values)
         self.collection_entry.delete(0, "end")
         self.collection_entry.insert(0, values["collection"])
+        # Сохраняем настройки агента из вкладки
+        self.agent_tab.save_to_profile(self._profile(self.active))
         self._save_profiles()
         self._flash_status(f"Профиль «{self.active}» сохранён")
+
+    def _open_import_settings_dialog(self):
+        """Modal Smart Config Dropzone: paste settings, preview, apply."""
+        if self._busy():
+            self._flash_status("Занято: дождись окончания операции")
+            return
+        existing = getattr(self, "_import_win", None)
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._import_win = win
+        win.title("📥 Импорт настроек")
+        win.geometry("520x460")
+        win.resizable(False, False)
+        win.transient(self)
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+
+        def close():
+            self._import_win = None
+            try:
+                win.grab_release()
+            except Exception:
+                pass
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", close)
+
+        ctk.CTkLabel(
+            win, text="📥 Импорт настроек", font=("Segoe UI", 16, "bold")
+        ).pack(anchor="w", padx=16, pady=(12, 2))
+        ctk.CTkLabel(
+            win,
+            text="Вставь JSON, строки «ключ: значение» или Markdown-таблицу.",
+            font=("Segoe UI", 11),
+            text_color=("gray40", "gray60"),
+            anchor="w",
+            justify="left",
+            wraplength=488,
+        ).pack(fill="x", padx=16, pady=(0, 6))
+
+        text_box = tk.Text(
+            win,
+            height=10,
+            wrap="word",
+            font=("Consolas", 10),
+            bg="#1e1e1e",
+            fg="#e8e8e8",
+            insertbackground="#e8e8e8",
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground="#3a3a3a",
+        )
+        text_box.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 6))
+        ctk.CTkButton(
+            btn_row,
+            text="Вставить из буфера",
+            width=170,
+            height=28,
+            command=lambda: _paste(),
+        ).pack(side="left")
+        ctk.CTkButton(
+            btn_row,
+            text="Очистить",
+            width=100,
+            height=28,
+            command=lambda: _clear(),
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray20", "gray90"),
+        ).pack(side="left", padx=(8, 0))
+
+        ctk.CTkLabel(
+            win, text="Распознано:", font=("Segoe UI", 11, "bold"), anchor="w"
+        ).pack(fill="x", padx=16)
+        preview = ctk.CTkLabel(
+            win,
+            text="Ничего не распознано.",
+            font=("Segoe UI", 11),
+            text_color=("gray30", "gray70"),
+            anchor="w",
+            justify="left",
+            wraplength=488,
+            width=488,
+        )
+        preview.pack(fill="x", padx=16, pady=(2, 8))
+
+        action_row = ctk.CTkFrame(win, fg_color="transparent")
+        action_row.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(
+            action_row,
+            text="Применить и сохранить",
+            height=32,
+            command=lambda: _apply(),
+        ).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(
+            action_row,
+            text="Отмена",
+            height=32,
+            width=110,
+            command=close,
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray20", "gray90"),
+        ).pack(side="right")
+
+        def _parse():
+            return parse_settings_text(
+                text_box.get("1.0", "end"),
+                [p["name"] for p in self.profiles],
+                self.models,
+            )
+
+        def _update_preview(*_):
+            preview.configure(text=_format_import_preview(_parse()))
+
+        def _paste():
+            try:
+                data = self.clipboard_get()
+            except Exception:
+                data = ""
+            if data:
+                text_box.insert("end", data)
+            _update_preview()
+
+        def _clear():
+            text_box.delete("1.0", "end")
+            _update_preview()
+
+        def _apply():
+            parsed = _parse()
+            close()
+            self._apply_imported_settings(parsed)
+
+        text_box.bind("<KeyRelease>", _update_preview)
+        text_box.bind("<<Paste>>", lambda _e: win.after(10, _update_preview))
+        _update_preview()
+
+    def _create_profile_from_current(self, wanted):
+        """Create a new profile named ``wanted`` (cloning the current profile's
+        defaults), switch to it, and persist. Returns the actual name used."""
+        self._store_current_into(self.active)
+        name = self._unique_profile_name(str(wanted).strip())
+        profile = dict(self._form_values())
+        profile["name"] = name
+        profile["collection"] = self._unique_collection(name)
+        current = self._profile(self.active)
+        profile["workspaces"] = list(current.get("workspaces") or [])
+        profile["active_workspace"] = current.get("active_workspace") or ""
+        self.profiles.append(profile)
+        self.profile_menu.configure(values=[p["name"] for p in self.profiles])
+        self._apply_profile(name)
+        self._save_profiles()
+        return name
+
+    def _apply_imported_settings(self, parsed):
+        """Apply parsed settings to the UI, persist, and report in the chat."""
+        if self._busy():
+            self._flash_status("Занято: настройки не применены")
+            return
+        if not isinstance(parsed, dict) or not parsed:
+            self._flash_status("Ничего не распознано")
+            self._add_bubble("tool", "📥 Импорт настроек: ничего не распознано.")
+            return
+
+        names = [p["name"] for p in self.profiles]
+
+        # 1) Switch profile first (if a profile name was detected). If the named
+        #    profile does not exist yet, create it (cloning the current profile)
+        #    instead of overwriting the active one.
+        target = parsed.get("profile")
+        created_profile = None
+        if target:
+            if target in names:
+                if target != self.active:
+                    self._store_current_into(self.active)
+                    self.agent_tab.save_to_profile(self._profile(self.active))
+                    self._apply_profile(target)
+            else:
+                created_profile = self._create_profile_from_current(target)
+
+        applied = []
+
+        model = parsed.get("model")
+        if model and model in self.models:
+            self.model_var.set(model)
+            applied.append(f"модель: {model}")
+
+        for key, label in (
+            ("n_ctx", "n_ctx"),
+            ("n_threads", "потоки"),
+            ("max_tokens", "max_tokens"),
+            ("temperature", "температура"),
+            ("top_p", "top_p"),
+            ("top_k", "top_k"),
+            ("repeat_penalty", "repeat_penalty"),
+        ):
+            if key in parsed:
+                try:
+                    self.slider_vars[key].set(float(parsed[key]))
+                    self._update_slider_label(key, parsed[key])
+                    applied.append(f"{label}: {parsed[key]}")
+                except Exception:
+                    pass
+
+        if "n_gpu_layers" in parsed:
+            g = int(parsed["n_gpu_layers"])
+            ui_val = 100 if g < 0 else max(0, min(100, g))
+            self.slider_vars["n_gpu_layers"].set(float(ui_val))
+            self._update_slider_label("n_gpu_layers", ui_val)
+            applied.append("GPU-слои: " + ("все" if g < 0 else str(g)))
+
+        if "disable_reasoning" in parsed:
+            self.disable_reasoning_var.set(bool(parsed["disable_reasoning"]))
+            applied.append(
+                "reasoning: " + ("выкл" if parsed["disable_reasoning"] else "вкл")
+            )
+
+        if "orchestrator_profile" in parsed and parsed["orchestrator_profile"] in names:
+            self.agent_tab.var_orchestrator_profile.set(parsed["orchestrator_profile"])
+            applied.append(f"Дирижёр: {parsed['orchestrator_profile']}")
+        if "maker_profile" in parsed and parsed["maker_profile"] in names:
+            self.agent_tab.var_maker_profile.set(parsed["maker_profile"])
+            applied.append(f"Maker: {parsed['maker_profile']}")
+        if "checker_profile" in parsed and parsed["checker_profile"] in names:
+            self.agent_tab.var_checker_profile.set(parsed["checker_profile"])
+            applied.append(f"Checker: {parsed['checker_profile']}")
+        if "max_revisions" in parsed:
+            rev = max(1, min(5, int(parsed["max_revisions"])))
+            self.agent_tab.var_max_revisions.set(rev)
+            applied.append(f"попыток ОТК: {rev}")
+
+        # 2) Persist to disk via the existing profile save routine.
+        values = self._form_values()
+        self._profile(self.active).update(values)
+        self.collection_entry.delete(0, "end")
+        self.collection_entry.insert(0, values["collection"])
+        self.agent_tab.save_to_profile(self._profile(self.active))
+        self._save_profiles()
+        # Import persisted everything -> clear the dirty highlight.
+        self.agent_tab._set_dirty(False)
+
+        if not applied:
+            self._flash_status("Распознано, но нечего применить")
+            self._add_bubble(
+                "tool", "📥 Импорт настроек: распознанные поля не применились."
+            )
+            return
+
+        msg = (
+            f"📥 Импорт настроек применён к профилю «{self.active}»:\n"
+            + ", ".join(applied)
+            + "\nGPU-слои, контекст, потоки и LoRA вступят в силу при "
+            "следующей загрузке модели."
+        )
+        if created_profile:
+            msg = (
+                f"📥 Импорт настроек: профиль «{created_profile}» не найден — "
+                f"создан новый (копия текущего).\n" + msg
+            )
+        self._flash_status(f"Импорт настроек: применено ({len(applied)})")
+        self._add_bubble("tool", msg)
 
     def on_new_profile(self):
         if self._busy():
@@ -2450,6 +3659,9 @@ class App(ctk.CTk):
         profile = dict(self._form_values())
         profile["name"] = name
         profile["collection"] = self._unique_collection(name)
+        current = self._profile(self.active)
+        profile["workspaces"] = list(current.get("workspaces") or [])
+        profile["active_workspace"] = current.get("active_workspace") or ""
         self.profiles.append(profile)
 
         self.profile_menu.configure(values=[p["name"] for p in self.profiles])
@@ -2794,6 +4006,24 @@ class App(ctk.CTk):
                           disable_reasoning=None):
         if self._busy():
             return
+
+        profile = self._profile(profile_name)
+        if bool(profile.get("agent_mode", False)):
+            raw_ws = profile.get("active_workspace")
+            ws_ok = False
+            if isinstance(raw_ws, str) and raw_ws.strip():
+                try:
+                    ws_ok = Path(raw_ws).is_dir()
+                except OSError:
+                    ws_ok = False
+            if not ws_ok:
+                messagebox.showerror(
+                    "Рабочая папка",
+                    f"Активная рабочая папка для агента недоступна: {raw_ws}\n"
+                    "Загрузка агентской задачи остановлена.",
+                    parent=self,
+                )
+                return
         if rag_enabled is None:
             rag_enabled = bool(self.rag_enabled_var.get())
         if rag_k is None:
@@ -2816,7 +4046,17 @@ class App(ctk.CTk):
         if self.agent_busy:
             self.agent_step = 0
             self.agent_max_steps = 5
+            self._agent_eta = None
+            self._agent_step_samples = []
+            self.agent_tab.set_workspace_controls_enabled(False)
         self._set_busy(True)
+        if bool(profile.get("pipeline_mode", False)):
+            task_kind = "pipeline"
+        elif self.agent_busy:
+            task_kind = "agent"
+        else:
+            task_kind = "chat"
+        self._task_begin(task_kind)
         self._set_status("Генерация...")
         self._scroll_bottom(force=True)
 
@@ -2875,7 +4115,8 @@ class App(ctk.CTk):
                 system += "\n\nОтвечай сразу, без блока рассуждений."
             if agent_mode:
                 self._run_agent_generation(
-                    messages, system, params, profile, stop_event
+                    messages, system, params, profile, stop_event,
+                    disable_reasoning=disable_reasoning,
                 )
                 return
             with self._engine_lock:
@@ -2900,7 +4141,8 @@ class App(ctk.CTk):
                     composed, stop_event=stop_event, **params
                 ):
                     if kind == "reasoning":
-                        self.reasoning_text += token
+                        # UI thread accumulates reasoning_text in _poll_queue;
+                        # do not mutate it here or text will be doubled.
                         self.q.put(("reasoning", token))
                     else:
                         full += token
@@ -2924,14 +4166,183 @@ class App(ctk.CTk):
         except Exception as exc:
             self.q.put(("gen_error", str(exc)))
 
+    # -- pipeline (Maker / Checker) -----------------------------------------
+    def _pipeline_switch_profile(self, profile_name: str) -> bool:
+        """Unload current GGUF and load target profile's GGUF under existing locks.
+
+        Runs on a worker thread (pipeline). Holds the engine lock across the
+        unload + load cycle so the model state never races.
+
+        Safety guards:
+          - No model currently loaded -> skip unload, load the target
+            profile directly (nothing to free, clean start).
+          - Engine already holds the target profile's GGUF AND a model is
+            loaded -> return True immediately without unloading / reloading.
+        """
+        with self._engine_lock:
+            try:
+                profile = self._profile(profile_name)
+                target_model = str(profile.get("model") or "")
+                current_model = str(self.engine.model_filename or "")
+                model_loaded = self.engine.llm is not None
+                target_ready = bool(target_model) and current_model == target_model
+
+                if model_loaded and target_ready:
+                    # Engine already holds exactly the target profile's GGUF:
+                    # no unload / reload needed -> clean no-op success.
+                    self._pipeline_active_profile = profile_name
+                    return True
+
+                if model_loaded:
+                    self.engine.unload_model()
+
+                model_path = str(profile.get("model") or "")
+                n_ctx = int(profile.get("n_ctx") or 4096)
+                lora_path = str(profile.get("lora") or "")
+                lora_scale = float(profile.get("lora_scale") or 1.0)
+                n_gpu_layers = int(profile.get("n_gpu_layers") or -1)
+                if n_gpu_layers < 0:
+                    n_gpu_layers = 100
+                n_gpu_layers = min(n_gpu_layers, 100)
+                n_threads = int(profile.get("n_threads") or 8)
+                self.engine.load_model(
+                    model_path,
+                    n_ctx=n_ctx,
+                    lora_path=lora_path,
+                    lora_scale=lora_scale,
+                    n_gpu_layers=n_gpu_layers,
+                    n_threads=n_threads,
+                )
+                self.q.put(("model_loaded", (model_path, Path(lora_path).name if lora_path else "")))
+                self._pipeline_active_profile = profile_name
+            except Exception as exc:
+                self.q.put((
+                    "status",
+                    f"Pipeline: не удалось переключить профиль «{profile_name}»: {exc}",
+                ))
+                # Engine resets itself to "no model" on load failure; tell the
+                # UI so the Load button and model state do not stay stale.
+                self.q.put(("model_unloaded", None))
+                self._pipeline_active_profile = None
+                return False
+        return True
+
+    def _pipeline_run_agent_step(
+        self, prompt: str, work_subdir: str, tools=None, tool_choice=None
+    ) -> str:
+        """Run a scoped single-task AgentLoop restricted to ``work_subdir``.
+
+        Returns the final text produced by the scoped agent run.
+        """
+        with self._engine_lock:
+            profile = self._profile(self._pipeline_active_profile or self.active)
+            # Route this step's file tools into its working subdirectory so the
+            # Maker writes into .pipeline/drafts/step_N instead of the workspace
+            # root. The target stays inside the sandbox root, so safety_guard's
+            # workspace check remains valid.
+            safety = self.tool_executor.safety
+            original_workspace = safety.workspace
+            target_workspace = original_workspace
+            if work_subdir:
+                try:
+                    candidate = (Path(original_workspace) / work_subdir).resolve()
+                    candidate.relative_to(Path(original_workspace).resolve())
+                    candidate.mkdir(parents=True, exist_ok=True)
+                    target_workspace = candidate
+                except Exception:
+                    target_workspace = original_workspace
+            if target_workspace != original_workspace:
+                self.tool_executor.set_workspace(target_workspace)
+            try:
+                # The pipeline must not depend on the selected profile's tool list:
+                # a Maker profile with `enabled_tools: []` would otherwise be told
+                # it has no tools and could never write a file. Always grant the
+                # required file tools (intersected with what actually exists).
+                available = set(self.tool_executor.tool_names())
+                enabled_tools = [
+                    name for name in (profile.get("enabled_tools") or [])
+                    if name in available
+                ]
+                for required in PIPELINE_REQUIRED_TOOLS:
+                    if required in available and required not in enabled_tools:
+                        enabled_tools.append(required)
+                prompt_profile = dict(profile)
+                prompt_profile["enabled_tools"] = enabled_tools
+                system = self._build_agent_system_prompt(prompt_profile)
+                system += (
+                    "\n\nThis task runs in the working directory: "
+                    f"{work_subdir}. Write files with relative paths; they land "
+                    "inside this directory."
+                )
+                loop = AgentLoop(
+                    engine=self.engine,
+                    tool_executor=self.tool_executor,
+                    out_queue=None,
+                    stop_event=self.stop_event,
+                    approval_event=self.approval_event,
+                    system_prompt=system,
+                    enabled_tools=enabled_tools,
+                    enabled_skills=list(profile.get("enabled_skills") or []),
+                    base_dir=BASE_DIR,
+                    max_steps=max(int(self.agent_max_steps), PIPELINE_AGENT_MAX_STEPS),
+                    max_tokens=max(int(profile.get("max_tokens", 1024) or 1024), 2048),
+                    temperature=float(profile.get("temperature", 0.7) or 0.7),
+                    top_p=float(profile.get("top_p", 0.95) or 0.95),
+                    top_k=int(profile.get("top_k", 40) or 40),
+                    repeat_penalty=float(profile.get("repeat_penalty", 1.1) or 1.1),
+                    # XML tool protocol (like normal agent mode). Native tool
+                    # schemas are useless here: engine.generate_stream_events
+                    # never yields delta["tool_calls"].
+                    tools=tools if tools is not None else [],
+                    tool_choice=tool_choice,
+                    auto_approve_yellow=True,
+                    disable_reasoning=bool(
+                        profile.get("disable_reasoning", self.disable_reasoning_var.get())
+                    ),
+                    on_event=self._pipeline_agent_event,
+                )
+                result = loop.run(
+                    prompt,
+                    history=[],
+                )
+                try:
+                    work_dir = target_workspace if work_subdir else None
+                    wrote_files = bool(
+                        work_dir
+                        and work_dir.is_dir()
+                        and any(p.is_file() for p in work_dir.rglob("*"))
+                    )
+                except Exception:
+                    wrote_files = False
+                if not wrote_files:
+                    msg = (
+                        f"[agent] no files written in {work_subdir}; "
+                        f"raw reply preview: {(result or '')[:400]}"
+                    )
+                    logger = getattr(self, "pipeline", None)
+                    if logger is not None and hasattr(logger, "_log"):
+                        logger._log(msg)
+                    else:
+                        self.q.put(("pipeline_log", msg))
+                return result
+            finally:
+                if target_workspace != original_workspace:
+                    self.tool_executor.set_workspace(original_workspace)
+
     # -- agent mode (spec v2.1) --------------------------------------------
     def _build_agent_system_prompt(self, profile):
         enabled = [
-            name for name in profile.get("enabled_tools", [])
+            name for name in profile.get("enabled_tools") or []
             if name in self.tool_executor.tool_names()
         ]
         tools = self.tool_executor.get_prompt_block(enabled) if enabled else "(none)"
-        return AGENT_SYSTEM_PROMPT + tools
+        prompt = AGENT_SYSTEM_PROMPT + tools
+        prompt += (
+            "\n\nWorkspace root: "
+            f"{self.tool_executor.safety.workspace}. All relative paths are resolved "
+            "against it; paths outside it are rejected."
+        )
+        return prompt
 
     def _agent_event(self, kind, *payload):
         """Bridge AgentLoop events into the Tk queue (worker thread only)."""
@@ -2949,20 +4360,44 @@ class App(ctk.CTk):
             self.q.put(("agent_approval_request", payload))
         elif kind == "agent_context_pruned":
             self.q.put(("status", "AGENT: контекст сжат"))
+        elif kind == "agent_llm_stats":
+            self.q.put(("agent_llm_stats", payload))
 
-    def _run_agent_generation(self, messages, system, params, profile, stop_event):
+    def _pipeline_agent_event(self, kind, *payload):
+        """Forward only timing events from pipeline agent steps.
+
+        Pipeline steps run their own AgentLoop; we surface just the step/stats
+        events so the OLED ETA can advance, without spamming the chat with
+        tokens or tool bubbles (those are logged via ``pipeline_log``).
+        """
+        if kind in ("agent_step", "agent_llm_stats"):
+            self._agent_event(kind, *payload)
+
+    def _run_agent_generation(self, messages, system, params, profile, stop_event,
+                              disable_reasoning=False):
         """Run the ReAct loop instead of single-turn streaming."""
         enabled = [
             name for name in profile.get("enabled_tools", [])
             if name in self.tool_executor.tool_names()
         ]
-        if not enabled:
+        # Pipeline steps add required tools on their own, so an empty
+        # enabled_tools list must not block pipeline profiles.
+        if not enabled and not bool(profile.get("pipeline_mode", False)):
             raise RuntimeError(
                 "Agent mode включён, но в профиле нет доступных инструментов "
                 "(enabled_tools)."
             )
 
         self.tool_executor.set_engine(self.engine)
+        self.tool_executor.set_enabled_hooks(list(profile.get("enabled_hooks") or []))
+
+        # Pipeline mode: run the full Maker -> Checker orchestration.
+        if bool(profile.get("pipeline_mode", False)):
+            user_goal = str(messages[-1].get("content") or "") if messages else ""
+            summary = self._run_pipeline(profile, user_goal, stop_event)
+            self.q.put(("gen_done", (summary, stop_event.is_set())))
+            return
+
         loop = AgentLoop(
             engine=self.engine,
             tool_executor=self.tool_executor,
@@ -2971,12 +4406,15 @@ class App(ctk.CTk):
             approval_event=self.approval_event,
             system_prompt=system,
             enabled_tools=enabled,
+            enabled_skills=list(profile.get("enabled_skills") or []),
+            base_dir=BASE_DIR,
             max_steps=self.agent_max_steps,
             max_tokens=int(params.get("max_tokens", 1024)),
             temperature=float(params.get("temperature", 0.7)),
             top_p=float(params.get("top_p", 0.95)),
             top_k=int(params.get("top_k", 40)),
             repeat_penalty=float(params.get("repeat_penalty", 1.1)),
+            disable_reasoning=bool(disable_reasoning),
             on_event=self._agent_event,
         )
         self.agent_loop = loop
@@ -2991,6 +4429,41 @@ class App(ctk.CTk):
             loop.run(user_text, history=history)
 
         self.q.put(("gen_done", (loop.last_answer, stop_event.is_set())))
+
+    def _run_pipeline(self, profile: dict, user_goal: str, stop_event) -> str:
+        """Run the Maker -> Checker pipeline for the active profile."""
+        pipeline_mode = bool(profile.get("pipeline_mode", False))
+        orchestrator_profile = str(profile.get("orchestrator_profile") or "")
+        maker_profile = str(profile.get("maker_profile") or "")
+        checker_profile = str(profile.get("checker_profile") or "")
+
+        profile_names = {str(p.get("name")) for p in self.profiles if isinstance(p, dict)}
+        if not pipeline_mode:
+            return "Pipeline mode is disabled for this profile."
+        if not orchestrator_profile or orchestrator_profile not in profile_names:
+            orchestrator_profile = str(self.active)
+        if maker_profile not in profile_names or not maker_profile:
+            return "Pipeline error: unknown Maker profile."
+        if checker_profile not in profile_names or not checker_profile:
+            return "Pipeline error: unknown Checker profile."
+
+        max_revisions = int(profile.get("max_revisions") or 2)
+        self.pipeline.max_revisions = max_revisions
+        # Reset the phase-profile pointer; each phase sets it via _switch.
+        self._pipeline_active_profile = None
+        # Refresh the pipeline's profile snapshot so newly created profiles
+        # are visible to its _switch() validation.
+        self.pipeline.profiles = {
+            str(p.get("name")): p for p in self.profiles if isinstance(p, dict)
+        }
+
+        summary = self.pipeline.run(
+            user_goal=user_goal,
+            orchestrator_profile=orchestrator_profile,
+            maker_profile=maker_profile,
+            checker_profile=checker_profile,
+        )
+        return summary
 
     def _truncate_text(self, text, limit):
         if not text:
@@ -3050,7 +4523,8 @@ class App(ctk.CTk):
             return
         self.stop_event.set()
         # Unblock a pending YELLOW approval immediately.
-        self.approval_result = False
+        if self.agent_loop is not None:
+            self.agent_loop.approval_result = False
         self.approval_event.set()
         # Terminate a running run_python subprocess without waiting for its
         # 15s timeout (Taskkill /F /T kills the whole tree).
@@ -3118,28 +4592,6 @@ class App(ctk.CTk):
         )
 
     # -- context management -------------------------------------------------
-    def _open_compact_menu(self):
-        menu = tk.Menu(self, tearoff=0)
-        menu.add_command(
-            label="Сжать историю (ИИ-выжимка)",
-            command=self.on_compact_history,
-        )
-        menu.add_command(
-            label="Оставить последние 2 сообщения",
-            command=self.on_keep_last_two,
-        )
-        menu.add_separator()
-        menu.add_command(
-            label="Удалить последний обмен",
-            command=self.on_delete_last_exchange,
-        )
-        try:
-            x = self.compact_btn.winfo_rootx()
-            y = self.compact_btn.winfo_rooty() + self.compact_btn.winfo_height()
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
-
     def _context_edit_allowed(self):
         if self._busy():
             self._flash_status("Дождись окончания текущего процесса")
@@ -3230,26 +4682,23 @@ class App(ctk.CTk):
             self._reload_chat_from_db()
         self._flash_status("История сжата")
 
-    def on_keep_last_two(self):
-        if not self._context_edit_allowed():
+    def on_smart_cleanup(self):
+        """Keep last AI summary + last exchange, drop the middle of the chat."""
+        if self._busy():
             return
-        if len(self.history) <= 2:
-            self._flash_status("В чате уже не больше двух сообщений")
-            return
-        self.db.trim_messages(self.current_session, 2)
+        rows = self.db.load_messages(self.current_session)
+        payload = _smart_cleanup_payload(rows)
+        if payload is None:
+            if len(rows) > 2:
+                self.db.trim_messages(self.current_session, 2)
+            else:
+                self._flash_status("История уже короткая — нечего чистить.")
+                return
+        else:
+            self.db.replace_messages(self.current_session, payload)
         self._reload_chat_from_db()
         self._refresh_chat_tabs()
-        self._flash_status("Оставлены последние 2 сообщения")
-
-    def on_delete_last_exchange(self):
-        if not self._context_edit_allowed():
-            return
-        if self.db.delete_last_exchange(self.current_session):
-            self._reload_chat_from_db()
-            self._refresh_chat_tabs()
-            self._flash_status("Последний обмен удалён")
-        else:
-            self._flash_status("Нечего удалять")
+        self._flash_status("Умная очистка применена")
 
     # -- chat history window ------------------------------------------------
     def _bind_hotkeys(self):
@@ -3678,8 +5127,8 @@ class App(ctk.CTk):
                         self._scroll_bottom()
                     elif time.time() - self._last_reason_ui >= 0.075:
                         try:
-                            self.reasoning_label.configure(
-                                text="💭 Размышления:\n" + self.reasoning_text
+                            self.reasoning_label.set_text(
+                                "💭 Размышления:\n" + self.reasoning_text
                             )
                         except Exception:
                             pass
@@ -3708,9 +5157,22 @@ class App(ctk.CTk):
                     self._set_status("Ошибка сжатия истории")
                     messagebox.showerror("Сжатие истории", data, parent=self)
 
+                elif kind == "agent_llm_stats":
+                    tokens, elapsed, ctx_used = data
+                    if elapsed > 0 and tokens > 0:
+                        self.last_rate = tokens / elapsed
+                    if elapsed > 0:
+                        self._agent_step_samples.append(float(elapsed))
+                        self._agent_recompute_eta()
+                    self._ctx_used = int(ctx_used or 0)
+                    self._ctx_total = int(getattr(self.engine, "n_ctx", 0) or 0)
+                    self._oled_set_metrics()
+
                 elif kind == "agent_step":
                     step, total = data
                     self.agent_step = step
+                    self.agent_max_steps = total
+                    self._agent_recompute_eta()
                     self._set_status(f"AGENT [Step {step}/{total}]")
 
                 elif kind == "agent_tool_call":
@@ -3850,6 +5312,13 @@ class App(ctk.CTk):
                     self._scroll_bottom()
                     self._restore_status()
 
+                elif kind == "pipeline_log":
+                    self._add_bubble("tool", "🔧 [pipeline] " + str(data))
+                    self._scroll_bottom()
+
+                elif kind == "pipeline_status":
+                    self._set_status("PIPELINE: " + str(data))
+
         except queue.Empty:
             pass
         finally:
@@ -3857,8 +5326,28 @@ class App(ctk.CTk):
 
     def _finish_generation(self, text, error=None, stopped=False):
         text = (text or "").strip()
+        # Freeze the OLED task timer with a sticky terminal status.
+        low = text.lower()
+        if stopped:
+            self._task_end("abort", "Остановлено пользователем")
+        elif error:
+            err_low = str(error).lower()
+            if "stopped by user" in err_low or "aborted" in err_low:
+                self._task_end("abort", "Остановлено пользователем")
+            else:
+                self._task_end("error", error)
+        elif low.startswith("aborted") or "stopped by user" in low:
+            self._task_end("abort", "Остановлено пользователем")
+        elif "step limit" in low or low.startswith("pipeline error") or low.startswith("pipeline aborted"):
+            self._task_end("error", text)
+        else:
+            self._task_end("done")
+        was_agent = bool(self.agent_busy)
         self.agent_busy = False
+        self.agent_tab.set_workspace_controls_enabled(True)
         self.agent_step = 0
+        self._agent_eta = None
+        self._agent_step_samples = []
         self.agent_loop = None
         self._clear_approval_bar()
         stream_session = self._stream_session_id
@@ -3880,24 +5369,30 @@ class App(ctk.CTk):
         if active:
             if self.stream_label is not None:
                 try:
+                    def _clean(value):
+                        if was_agent:
+                            vis, _badge = self._strip_agent_tool_markup(value)
+                            return vis.strip()
+                        return value
+
                     if self._stream_dirty:
-                        self.stream_label.configure(text=self.stream_text)
+                        self.stream_label.set_text(_clean(self.stream_text))
                     if error:
                         shown = (
-                            self.stream_text + "\n\n[Ошибка: " + error + "]"
+                            _clean(self.stream_text) + "\n\n[Ошибка: " + error + "]"
                         ).strip()
-                        self.stream_label.configure(text=shown)
+                        self.stream_label.set_text(shown)
                     elif not text:
-                        self.stream_label.configure(text="(пустой ответ)")
+                        self.stream_label.set_text("(пустой ответ)")
                     else:
-                        shown = text + ("\n\n⏹ остановлено" if stopped else "")
-                        self.stream_label.configure(text=shown)
+                        shown = _clean(text) + ("\n\n⏹ остановлено" if stopped else "")
+                        self.stream_label.set_text(shown)
                 except Exception:
                     pass
             if self.reasoning_label is not None and self._reason_dirty:
                 try:
-                    self.reasoning_label.configure(
-                        text="💭 Размышления:\n" + self.reasoning_text
+                    self.reasoning_label.set_text(
+                        "💭 Размышления:\n" + self.reasoning_text
                     )
                 except Exception:
                     pass
@@ -4005,7 +5500,8 @@ class App(ctk.CTk):
         # llama.cpp / ChromaDB so no daemon thread keeps writing into a
         # destroyed Tk window.
         self.stop_event.set()
-        self.approval_result = False
+        if self.agent_loop is not None:
+            self.agent_loop.approval_result = False
         self.approval_event.set()
         try:
             self.tool_executor.kill_active()
@@ -4015,6 +5511,7 @@ class App(ctk.CTk):
         try:
             if not self._busy():
                 self._store_current_into(self.active)
+                self.agent_tab.save_to_profile(self._profile(self.active))
             self._save_profiles()
         except Exception:
             pass
