@@ -79,7 +79,7 @@ A Windows desktop app for running **local GGUF models offline** with llama.cpp/C
 
 ### Verification status
 
-Verified on 2026-12-26 on Windows, RTX 2080 SUPER 8 GB:
+Verified on 2026-12-26–27 on Windows, RTX 2080 SUPER 8 GB:
 
 - All modules pass `python -m py_compile`.
 - 7B Qwen2.5-Coder live chat: model load 2.6–8 s, short answer ~0.1–10 s depending on first RAG initialization.
@@ -87,6 +87,7 @@ Verified on 2026-12-26 on Windows, RTX 2080 SUPER 8 GB:
 - 7B pipeline passed (~13 s); real-profile combo 30B Orchestrator → 7B Maker → 30B Checker passed (~44 s) ending with an approved `hello.txt`.
 - `Docs/` indexed into production `chroma_db` (`knowledge_base`): 100 chunks from 7 files; RAG retrieval verified in a temporary and in the real GUI.
 - Full GUI end-to-end run in real Tk mainloop: **17/17 checks passed** — template profile/workspace/model resolution, 7B load, standard chat, RAG query with retrieved sources, Agent `read_file` tool call, Pipeline creating/checking `hello.txt`, background context counter, CpsAI snapshot (including workspace file list) and clean shutdown. No token counting/tokenizing on the Tk main thread during the CpsAI snapshot.
+- **Standalone EXE (2026-12-27):** `BUILD_EXE.bat` (PyInstaller 6.22.3) built `dist\LocalAI\LocalAI.exe` (onedir, ~1.71 GB with CUDA llama.cpp and ML dependencies). The frozen EXE was smoke-tested: it found and loaded Qwen2.5-Coder-7B (all GPU layers, ~5.4 GB VRAM), answered `2+2` → `4`, exported the CpsAI snapshot with `dist\LocalAI\workspace`, stored chat history in WAL mode and closed cleanly. `dist/` and `build/` are git-ignored; no prebuilt EXE is published, and test artifacts/model were removed from `dist`.
 - No automated test runner is committed yet; verification was performed with temporary scripts outside the repository.
 
 ### Screenshots (placeholders)
@@ -104,7 +105,7 @@ Ready-to-fill screenshot slots are listed in [`Docs/screenshots/README.md`](Docs
 ### Known limitations
 
 - Windows-only GUI (no Linux/macOS packaging yet).
-- `BUILD_EXE.bat` is provided, but the standalone EXE has **not been built or published yet**; run from Python via `START_AI_MODEL.bat`.
+- `BUILD_EXE.bat` builds a local standalone onedir EXE (`dist\LocalAI\LocalAI.exe`, ~1.7 GB); build output is git-ignored and no prebuilt EXE is published. Run from Python via `START_AI_MODEL.bat`, or build with `BUILD_EXE.bat` (installs PyInstaller automatically if missing). Models are not bundled — copy `.gguf` files into `dist\LocalAI\Models AI\`.
 - RAG indexing is manual (add files to `Docs/` and rebuild from the `RAG` tab); there is no background filesystem watcher.
 - On 8 GB VRAM, 30B models need reduced `n_gpu_layers` and `n_ctx` (e.g. `20` / `6144`); on 16–24 GB cards you can offload more layers or set `n_gpu_layers = -1`.
 - Models, LoRA adapters, ChromaDB, backups, workspace data and chat history are local/ignored by git — bring your own GGUF files.
@@ -188,7 +189,7 @@ Ready-to-fill screenshot slots are listed in [`Docs/screenshots/README.md`](Docs
 
 ### Что проверено
 
-Проверено 26.12.2026 на Windows, RTX 2080 SUPER 8 ГБ:
+Проверено 26–27.12.2026 на Windows, RTX 2080 SUPER 8 ГБ:
 
 - Все модули проходят `python -m py_compile`.
 - Живой чат 7B Qwen2.5-Coder: загрузка 2.6–8 с, короткий ответ ~0.1–10 с (первый запуск включает инициализацию RAG).
@@ -196,6 +197,7 @@ Ready-to-fill screenshot slots are listed in [`Docs/screenshots/README.md`](Docs
 - Конвейер на 7B прошёл (~13 с); реальная комбинация 30B Дирижёр → 7B Исполнитель → 30B ОТК прошла (~44 с) с одобренным `hello.txt`.
 - `Docs/` проиндексированы в рабочую `chroma_db` (`knowledge_base`): 100 фрагментов из 7 файлов; поиск RAG проверен на временной базе и в реальном GUI.
 - Полный GUI end-to-end в настоящем главном цикле Tk: **17/17 проверок пройдено** — выбор профиля/рабочей папки/модели из заготовки, загрузка 7B, обычный чат, RAG-запрос с найденными источниками, вызов `read_file` агентом, конвейер с созданием и проверкой `hello.txt`, фоновый счётчик контекста, снимок CpsAI (со списком файлов рабочей папки) и корректное закрытие. Во время снимка CpsAI не было подсчёта/токенизации на главном потоке Tk.
+- **Готовый EXE (27.12.2026):** `BUILD_EXE.bat` (PyInstaller 6.22.3) собрал `dist\LocalAI\LocalAI.exe` (onedir, ~1.71 ГБ с CUDA-llama.cpp и ML-зависимостями). Реальный EXE проверен: нашёл и загрузил Qwen2.5-Coder-7B (все слои на GPU, ~5.4 ГБ VRAM), ответил `4` на `2+2`, сохранил CpsAI-снимок с `dist\LocalAI\workspace`, писал историю в WAL и чисто закрылся. `dist/` и `build/` игнорируются git; готовый EXE не публикуется, тестовые артефакты и модель из `dist` удалены.
 - Автотесты в репозиторий пока не добавлены; проверка выполнялась временными скриптами вне репозитория.
 
 ### Скриншоты (заготовки)
@@ -213,7 +215,7 @@ Ready-to-fill screenshot slots are listed in [`Docs/screenshots/README.md`](Docs
 ### Известные ограничения
 
 - GUI только для Windows (упаковки под Linux/macOS пока нет).
-- `BUILD_EXE.bat` есть, но готовый EXE **ещё не собран и не опубликован**; запуск из Python — через `START_AI_MODEL.bat`.
+- `BUILD_EXE.bat` собирает локальный onedir EXE (`dist\LocalAI\LocalAI.exe`, ~1.7 ГБ); результат сборки игнорируется git, готовый EXE не публикуется. Запуск из Python — через `START_AI_MODEL.bat`, либо собрать `BUILD_EXE.bat` (PyInstaller ставится автоматически, если его нет). Модели в сборку не входят — положите `.gguf` в `dist\LocalAI\Models AI\`.
 - Индексация RAG ручная (добавить файлы в `Docs/` и пересобрать на вкладке `RAG`), фонового наблюдателя за файлами нет.
 - На 8 ГБ VRAM моделям 30B нужны уменьшенные `n_gpu_layers` и `n_ctx` (например, `20` / `6144`); на 16–24 ГБ можно выгружать больше слоёв или поставить `n_gpu_layers = -1`.
 - Модели, LoRA-адаптеры, ChromaDB, бэкапы, рабочая папка и история чата локальные и игнорируются git — свои GGUF-файлы нужно положить самому.

@@ -12,7 +12,7 @@ echo.
 :: 1. Check venv
 echo [1/6] Activating virtual environment...
 if not exist "venv\Scripts\python.exe" (
-    echo ERROR: Virtual environment not found. Create it first (see README.md).
+    echo ERROR: Virtual environment not found. Create it first, see README.md.
     pause
     exit /b 1
 )
@@ -29,7 +29,7 @@ python -c "import PyInstaller" 2>nul
 if %ERRORLEVEL% NEQ 0 (
     echo Installing PyInstaller...
     python -m pip install pyinstaller --quiet
-    if %ERRORLEVEL% NEQ 0 (
+    if errorlevel 1 (
         echo ERROR: PyInstaller install failed.
         pause
         exit /b 1
@@ -59,7 +59,7 @@ python -m PyInstaller ^
     --hidden-import chromadb ^
     --hidden-import sentence_transformers ^
     --hidden-import pymupdf ^
-    --hidden-import llama_cpp ^
+    --collect-all llama_cpp ^
     --hidden-import sklearn ^
     --hidden-import numpy ^
     --hidden-import PIL ^

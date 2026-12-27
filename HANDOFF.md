@@ -1,5 +1,24 @@
 # HANDOFF — Local AI Assistant (F:\LOCAL AI)
 
+## 2026-12-27 — Сборка EXE (PyInstaller) и смоук-тест
+
+### Done
+- VANCAR подтвердил сборку («да»); в venv установлен `pyinstaller 6.22.3`; `BUILD_EXE.bat` отработал с exit 0.
+- Исправлены 3 бага `BUILD_EXE.bat`: (1) неэкранированная `)` в `echo ... (see README.md)` внутри блока `if (...)` ломала парсинг — заменено на запятую; (2) `%ERRORLEVEL%` внутри блока раскрывался на этапе парсинга — заменено на `if errorlevel 1`; (3) `--hidden-import llama_cpp` заменён на `--collect-all llama_cpp`, иначе в `_internal` не попадали `llama_cpp\lib\llama.dll`, `ggml*.dll`, `ggml-cuda.dll`.
+- Собран `dist\LocalAI\LocalAI.exe` (onedir: exe ~85 МБ, всего ~1.71 ГБ / 8425 файлов; `_internal\llama_cpp\lib\*` на месте; `config.json` и `profiles.json` скопированы в корень сборки; созданы `Docs`, `Models AI`, `LoRA`, `backups`, `workspace`).
+- Смоук-тест реального EXE (не Python): запуск OK, окно «LOCAL AI — профили, LoRA, RAG»; кнопка 🔄 нашла 7B после hardlink в `dist\LocalAI\Models AI`; загрузка модели OK (VRAM ~5.4/8.2 ГБ, Flash Attention ON, KV Q8_0, GPU:ALL); чат «2+2» → «4» (3.7 t/s, первый ответ ~22 с из-за инициализации RAG/эмбеддингов); CpsAI сохранил `dist\LocalAI\Current program settings for AI.md` (1758 байт; Workspace = `F:\LOCAL AI\dist\LocalAI\workspace`); `chat_history.db` в WAL, 2 сообщения; закрытие по WM_CLOSE за 1 с, процесс завершился.
+- После теста `dist` очищен от следов: удалены тестовая hardlink-модель, `chat_history.db*`, `Current program settings for AI.md`, `chroma_db/`; `dist\LocalAI\profiles.json` восстановлен из корневой чистой заготовки. `dist/` и `build/` игнорируются git.
+
+### Next
+- Обновить и закоммитить `README.md`, `HANDOFF.md`, `BUILD_EXE.bat` (фиксы сборки).
+- При желании: создать GitHub-репозиторий по `REPO_METADATA.md` (не создавался), добавить реальные скриншоты в `Docs/screenshots/`; опционально — отмена/лимит компактификации истории (старый P1 3.9).
+
+### Known pitfalls (EXE)
+- Модели в сборку не входят: после чистки `dist\LocalAI\Models AI\` пуст — положить `.gguf` и нажать 🔄; `dist\LocalAI\config.json`/`profiles.json` можно править, но при пересборке они перезаписываются из корня.
+- После запуска EXE `dist\LocalAI\profiles.json` перезаписывается нормализованными абсолютными путями — для чистой раздачи восстанавливать копированием корневого шаблона.
+- `BUILD_EXE.bat` при каждом запуске удаляет `build`, `dist`, `LocalAI.spec`; полная сборка ~3–4.5 мин, установка PyInstaller требует сети (если ещё не установлен).
+- Batch-ловушки: `)` в `echo` внутри `if (...)` экранировать `^)` или не использовать; `%ERRORLEVEL%` внутри блока не обновляется — использовать `if errorlevel 1`; для `llama_cpp` обязателен `--collect-all llama_cpp`, иначе нативные DLL не попадут в EXE.
+
 ## 2026-12-26 — Подготовка релиза: P1, RAG, универсальный шаблон, e2e
 
 ### Done
@@ -18,8 +37,7 @@
 - **Проверки:** `py_compile` всех 8 модулей — OK. Temp-тесты: WAL/индекс, LRU-кэш токенов, рекурсивный RAG (23 с) — PASS. Живой e2e в реальном `App.mainloop()` на 7B: **17/17 PASS** (шаблон/воркспейс/модель, загрузка 7B 2.6 с, чат «4», RAG с источниками, агент `read_file` → «КВАНТ-7788», конвейер `hello.txt`/плана/`approved`/лога, фоновый счётчик контекста, снимок CpsAI 1631 символ без `count_tokens` на MainThread, чистое закрытие). Более ранние живые тесты: 7B/30B чат, пайплайн 7B (13 с) и 30B→7B→30B (44 с).
 
 ### Next
-- Закоммитить изменения релиза (на момент записи коммит ещё не сделан) и при желании создать GitHub-репозиторий по `REPO_METADATA.md` (не создавался).
-- EXE **не собирался**: спросить у VANCAR «собирать exe? да/нет»; после «да» прогнать `BUILD_EXE.bat` и проверить `dist\LocalAI\LocalAI.exe`.
+- Релизные изменения закоммичены `34cfb24`; 27.12.2026 сборка EXE проверена и фиксы `BUILD_EXE.bat`/доки коммитятся отдельно. GitHub-репозиторий по `REPO_METADATA.md` не создавался.
 - Добавить реальные скриншоты в `Docs/screenshots/` по списку и при желании вставить их в README.
 - Опционально из старых P1: отмена/лимит компактификации истории (3.9) — в этой итерации не делалось.
 
@@ -32,7 +50,7 @@
 ### Build & run
 - Запуск из Python: `START_AI_MODEL.bat` (venv: `F:\LOCAL AI\venv\Scripts\python.exe`, Python 3.11).
 - Проверка синтаксиса: `venv\Scripts\python.exe -m py_compile app.py engine.py rag.py agent_loop.py agent_tools.py agent_ui.py safety_guard.py pipeline_orchestrator.py` с `PYTHONPYCACHEPREFIX=%TEMP%\opencode\aipyc`.
-- EXE: `BUILD_EXE.bat` (не запускался).
+- EXE: `BUILD_EXE.bat` → `dist\LocalAI\LocalAI.exe` (собран и смоук-тестирован 27.12.2026; перед запуском положить `.gguf` в `dist\LocalAI\Models AI\`).
 - Сборка колёс llama.cpp: `build_llama.bat` (не запускалась; не трогать рабочее колесо).
 
 ### Known pitfalls
