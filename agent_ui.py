@@ -19,13 +19,18 @@ from typing import Any, Callable, Dict, Iterable, Optional
 # ---------------------------------------------------------------------------
 # Палитра (совпадает с основной темой приложения)
 # ---------------------------------------------------------------------------
-BG_MAIN = "#1e1e1e"
-BG_CARD = "#252526"
-FG_TEXT = "#e0e0e0"
-FG_MUTED = "#808080"
-ACCENT = "#007acc"
-FG_GREEN = "#4ec9b0"
-FG_YELLOW = "#dcdcaa"
+BG_MAIN = "#1E1E24"
+BG_CARD = "#22222A"
+BG_INPUT = "#18181D"
+BORDER_COLOR = "#2C2C35"
+BORDER_LIT = "#B56A70"
+FG_TEXT = "#F2F2F5"
+FG_MUTED = "#8C8C9A"
+ACCENT = "#D32F2F"
+ACCENT_DARK = "#B71C1C"
+ACCENT_BRIGHT = "#FF5252"
+FG_GREEN = "#7EE787"
+FG_YELLOW = "#FFC107"
 
 PANEL_WIDTH = 510
 
@@ -84,7 +89,23 @@ class AgentTabBuilder:
 
         # Локальные стили (префикс Agent. — глобальную тему не трогаем)
         self._style = ttk.Style(self.parent_frame)
+        try:
+            # Windows vista theme ignores most color options for ttk widgets;
+            # the whole app uses ttk only inside the Agent tab.
+            self._style.theme_use("clam")
+        except tk.TclError:
+            pass
         self._setup_styles()
+        for pattern, value in (
+            ("*TCombobox*Listbox.background", BG_INPUT),
+            ("*TCombobox*Listbox.foreground", FG_TEXT),
+            ("*TCombobox*Listbox.selectBackground", ACCENT_DARK),
+            ("*TCombobox*Listbox.selectForeground", "#FFFFFF"),
+        ):
+            try:
+                self.parent_frame.option_add(pattern, value)
+            except tk.TclError:
+                pass
 
         # Переменные состояния
         self.var_agent_mode: tk.BooleanVar = tk.BooleanVar(
@@ -105,21 +126,25 @@ class AgentTabBuilder:
         s = self._style
 
         # Фоновые фреймы
-        s.configure("Agent.TFrame", background=BG_MAIN)
+        s.configure("Agent.TFrame", background=BG_MAIN, bordercolor=BORDER_COLOR)
         s.configure("Agent.Card.TFrame", background=BG_CARD)
 
         # Labelframe + его заголовок
         s.configure(
             "Agent.TLabelframe",
             background=BG_MAIN,
-            foreground=FG_TEXT,
-            bordercolor=BG_CARD,
-            relief="groove",
+            foreground=ACCENT_BRIGHT,
+            bordercolor=BORDER_COLOR,
+            lightcolor=BORDER_COLOR,
+            darkcolor=BORDER_COLOR,
+            relief="solid",
+            borderwidth=1,
         )
         s.configure(
             "Agent.TLabelframe.Label",
             background=BG_MAIN,
-            foreground=FG_TEXT,
+            foreground=ACCENT_BRIGHT,
+            font=("Segoe UI", 9, "bold"),
         )
 
         # Чекбоксы (базовый)
@@ -127,11 +152,18 @@ class AgentTabBuilder:
             "Agent.TCheckbutton",
             background=BG_MAIN,
             foreground=FG_TEXT,
+            indicatorbackground=BG_INPUT,
+            indicatorforeground=ACCENT_BRIGHT,
+            bordercolor=BORDER_COLOR,
+            lightcolor=BORDER_COLOR,
+            darkcolor=BORDER_COLOR,
+            focuscolor=BG_MAIN,
         )
         s.map(
             "Agent.TCheckbutton",
             background=[("active", BG_MAIN)],
-            foreground=[("active", ACCENT)],
+            foreground=[("active", ACCENT_BRIGHT)],
+            indicatorbackground=[("selected", ACCENT_DARK), ("active", BG_INPUT)],
         )
 
         # Чекбоксы — «авто-разрешённые» (зелёные)
@@ -139,11 +171,18 @@ class AgentTabBuilder:
             "Agent.Green.TCheckbutton",
             background=BG_MAIN,
             foreground=FG_GREEN,
+            indicatorbackground=BG_INPUT,
+            indicatorforeground=ACCENT_BRIGHT,
+            bordercolor=BORDER_COLOR,
+            lightcolor=BORDER_COLOR,
+            darkcolor=BORDER_COLOR,
+            focuscolor=BG_MAIN,
         )
         s.map(
             "Agent.Green.TCheckbutton",
             background=[("active", BG_MAIN)],
-            foreground=[("active", ACCENT)],
+            foreground=[("active", ACCENT_BRIGHT)],
+            indicatorbackground=[("selected", ACCENT_DARK), ("active", BG_INPUT)],
         )
 
         # Чекбоксы — «с подтверждением» (жёлтые)
@@ -151,11 +190,43 @@ class AgentTabBuilder:
             "Agent.Yellow.TCheckbutton",
             background=BG_MAIN,
             foreground=FG_YELLOW,
+            indicatorbackground=BG_INPUT,
+            indicatorforeground=ACCENT_BRIGHT,
+            bordercolor=BORDER_COLOR,
+            lightcolor=BORDER_COLOR,
+            darkcolor=BORDER_COLOR,
+            focuscolor=BG_MAIN,
         )
         s.map(
             "Agent.Yellow.TCheckbutton",
             background=[("active", BG_MAIN)],
-            foreground=[("active", ACCENT)],
+            foreground=[("active", ACCENT_BRIGHT)],
+            indicatorbackground=[("selected", ACCENT_DARK), ("active", BG_INPUT)],
+        )
+
+        # Тёмный Combobox для выбора профилей конвейера
+        s.configure(
+            "Agent.TCombobox",
+            fieldbackground=BG_INPUT,
+            background=BG_CARD,
+            foreground=FG_TEXT,
+            arrowcolor=ACCENT_BRIGHT,
+            bordercolor=BORDER_COLOR,
+            lightcolor=BORDER_COLOR,
+            darkcolor=BORDER_COLOR,
+            selectbackground=ACCENT_DARK,
+            selectforeground="#FFFFFF",
+            padding=3,
+        )
+        s.map(
+            "Agent.TCombobox",
+            fieldbackground=[("readonly", BG_INPUT)],
+            foreground=[("readonly", FG_TEXT)],
+            background=[("active", BG_CARD), ("pressed", ACCENT_DARK)],
+            bordercolor=[("focus", ACCENT_BRIGHT)],
+            arrowcolor=[("active", FG_YELLOW)],
+            selectbackground=[("readonly", ACCENT_DARK)],
+            selectforeground=[("readonly", "#FFFFFF")],
         )
 
         # Кнопка обновления списка (стиль сохранён на случай
@@ -164,12 +235,12 @@ class AgentTabBuilder:
             "Agent.TButton",
             background=BG_CARD,
             foreground=FG_TEXT,
-            bordercolor=ACCENT,
+            bordercolor=BORDER_LIT,
             padding=(10, 4),
         )
         s.map(
             "Agent.TButton",
-            background=[("active", ACCENT), ("pressed", ACCENT)],
+            background=[("active", ACCENT_DARK), ("pressed", ACCENT_DARK)],
             foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
         )
 
@@ -239,19 +310,23 @@ class AgentTabBuilder:
             if self._dirty:
                 btn.configure(
                     text="● Сохранить настройки",
-                    bg="#d97706",
-                    fg="#ffffff",
-                    activebackground="#b45309",
-                    activeforeground="#ffffff",
+                    bg="#D32F2F",
+                    fg="#FFFFFF",
+                    activebackground="#B71C1C",
+                    activeforeground="#FFFFFF",
+                    highlightbackground="#FF5252",
+                    highlightcolor="#FF5252",
                     font=("Segoe UI", 9, "bold"),
                 )
             else:
                 btn.configure(
                     text="✓ Настройки сохранены",
                     bg=BG_CARD,
-                    fg=FG_MUTED,
-                    activebackground=BG_CARD,
-                    activeforeground=FG_MUTED,
+                    fg=FG_TEXT,
+                    activebackground="#3A1F24",
+                    activeforeground="#FFFFFF",
+                    highlightbackground=BORDER_LIT,
+                    highlightcolor=ACCENT_BRIGHT,
                     font=("Segoe UI", 9),
                 )
         except tk.TclError:
@@ -273,12 +348,18 @@ class AgentTabBuilder:
             text="✓ Настройки сохранены",
             command=self._save_now,
             bg=BG_CARD,
-            fg=FG_MUTED,
-            activebackground=BG_CARD,
-            activeforeground=FG_MUTED,
+            fg=FG_TEXT,
+            activebackground="#3A1F24",
+            activeforeground="#FFFFFF",
             relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER_LIT,
+            highlightcolor=ACCENT_BRIGHT,
+            cursor="hand2",
+            font=("Segoe UI", 10, "bold"),
             padx=10,
-            pady=4,
+            pady=5,
         )
         self._save_now_btn = save_btn
         save_btn.pack(fill="x", padx=6, pady=(6, 4))
@@ -308,12 +389,15 @@ class AgentTabBuilder:
         self.workspace_list = tk.Listbox(
             lf,
             height=4,
-            bg=BG_CARD,
+            bg=BG_INPUT,
             fg=FG_TEXT,
-            selectbackground=ACCENT,
+            selectbackground=ACCENT_DARK,
             selectforeground="#ffffff",
             relief="flat",
-            highlightthickness=0,
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER_COLOR,
+            highlightcolor=ACCENT_BRIGHT,
             activestyle="none",
             exportselection=False,
         )
@@ -334,11 +418,17 @@ class AgentTabBuilder:
                 command=command,
                 bg=BG_CARD,
                 fg=FG_TEXT,
-                activebackground=ACCENT,
+                activebackground=ACCENT_DARK,
                 activeforeground="#ffffff",
                 relief="flat",
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=BORDER_LIT,
+                highlightcolor=ACCENT_BRIGHT,
+                cursor="hand2",
+                font=("Segoe UI", 9),
                 padx=8,
-                pady=2,
+                pady=3,
             )
             btn.pack(side="left", padx=(0, 4))
             self._workspace_buttons.append(btn)
@@ -521,12 +611,16 @@ class AgentTabBuilder:
         btn = tk.Button(
             lf,
             text="Обновить список",
-            bg="#2d2d30",
-            fg="#ffffff",
-            activebackground=ACCENT,
+            bg=BG_CARD,
+            fg=FG_TEXT,
+            activebackground=ACCENT_DARK,
             activeforeground="#ffffff",
             relief="flat",
             bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER_LIT,
+            highlightcolor=ACCENT_BRIGHT,
+            font=("Segoe UI", 9, "bold"),
             padx=10,
             pady=4,
             cursor="hand2",
@@ -596,6 +690,7 @@ class AgentTabBuilder:
             row_orch,
             textvariable=self.var_orchestrator_profile,
             state="readonly",
+            style="Agent.TCombobox",
             values=[],
             width=18,
         )
@@ -615,6 +710,7 @@ class AgentTabBuilder:
             row_maker,
             textvariable=self.var_maker_profile,
             state="readonly",
+            style="Agent.TCombobox",
             values=[],
             width=18,
         )
@@ -634,6 +730,7 @@ class AgentTabBuilder:
             row_checker,
             textvariable=self.var_checker_profile,
             state="readonly",
+            style="Agent.TCombobox",
             values=[],
             width=18,
         )
@@ -656,14 +753,15 @@ class AgentTabBuilder:
             increment=1,
             textvariable=self.var_max_revisions,
             width=4,
-            bg="#2d2d30",
-            fg="#ffffff",
-            insertbackground="#ffffff",
-            buttonbackground="#2d2d30",
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            buttonbackground=BG_CARD,
             relief="flat",
+            bd=0,
             highlightthickness=1,
-            highlightbackground=BG_CARD,
-            highlightcolor=ACCENT,
+            highlightbackground=BORDER_COLOR,
+            highlightcolor=ACCENT_BRIGHT,
         )
         self.max_revisions_spin.pack(side="right")
 

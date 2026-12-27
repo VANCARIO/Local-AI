@@ -36,6 +36,12 @@ from pipeline_orchestrator import (
     PipelineAborted,
     PIPELINE_AGENT_MAX_STEPS,
 )
+from ui_theme import (
+    GradientButton,
+    GlowFrame,
+    apply_theme,
+)
+import ui_theme as theme
 
 # Tools the pipeline Maker must always have available, regardless of what the
 # selected profile happens to enable. Without these the Maker cannot write
@@ -512,6 +518,21 @@ _AGENT_TOOL_START_RE = re.compile(
 # ---------------------------------------------------------------------------
 # Lightweight hover tooltip
 # ---------------------------------------------------------------------------
+def _make_menu(master):
+    """Dark context menu matching the app palette."""
+    return tk.Menu(
+        master,
+        tearoff=0,
+        bg=theme.PANEL_TOP,
+        fg=theme.TEXT,
+        activebackground=theme.CRIMSON_DARK,
+        activeforeground=theme.WHITE,
+        disabledforeground=theme.TEXT_MUTED,
+        bd=0,
+        relief="flat",
+    )
+
+
 class ToolTip:
     """Small dark popup shown after the pointer rests on a widget."""
 
@@ -558,8 +579,8 @@ class ToolTip:
             pass
         frame = tk.Frame(
             tip,
-            bg="#18181B",
-            highlightbackground="#808080",
+            bg=theme.PANEL_TOP,
+            highlightbackground=theme.CRIMSON,
             highlightthickness=1,
             bd=0,
         )
@@ -568,8 +589,8 @@ class ToolTip:
             frame,
             text=self.text,
             justify="left",
-            bg="#18181B",
-            fg="#E5E5E5",
+            bg=theme.PANEL_TOP,
+            fg=theme.TEXT,
             font=("Segoe UI", 10),
             padx=9,
             pady=6,
@@ -855,8 +876,8 @@ class SelectableMessage(tk.Text):
             height=1,
             cursor="xterm",
             insertwidth=0,
-            selectbackground="#f59e0b",
-            selectforeground="#111111",
+            selectbackground=theme.CRIMSON_DARK,
+            selectforeground=theme.WHITE,
             **kwargs,
         )
         self.bind("<Key>", self._on_key)
@@ -921,7 +942,7 @@ class SelectableMessage(tk.Text):
             self.clipboard_append(text)
 
     def _show_menu(self, event):
-        menu = tk.Menu(self, tearoff=0)
+        menu = _make_menu(self)
         menu.add_command(
             label="Копировать выделенное",
             command=self._copy_selection_or_all,
@@ -943,7 +964,12 @@ class SelectableMessage(tk.Text):
 
 class App(ctk.CTk):
     def __init__(self, engine=None):
+        apply_theme()
         super().__init__()
+        try:
+            self.configure(fg_color=theme.BG_DEEP)
+        except Exception:
+            pass
 
         self.title("LOCAL AI — профили, LoRA, RAG")
         self.geometry("1657x1202")
@@ -1038,6 +1064,7 @@ class App(ctk.CTk):
         self.last_assistant_text = ""
         self._loaded_text = "Модель не загружена"
         self._history_win = None
+        self._about_win = None
         self.slider_vars = {}
         self.slider_labels = {}
 
@@ -1235,7 +1262,13 @@ class App(ctk.CTk):
         self.grid_rowconfigure(0, weight=1)
 
         # ---------------------------- sidebar -----------------------------
-        sidebar = ctk.CTkFrame(self, width=510, corner_radius=0)
+        sidebar = GlowFrame(
+            self,
+            width=510,
+            corner_radius=0,
+            glow_alpha=50,
+            glow_corners=("tl", "bl", "tr"),
+        )
         sidebar.grid(row=0, column=0, sticky="nsw")
         sidebar.grid_propagate(False)
         sidebar.grid_columnconfigure(0, weight=1)
@@ -1245,37 +1278,49 @@ class App(ctk.CTk):
 
         chat_row = ctk.CTkFrame(sidebar, fg_color="transparent")
         chat_row.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
-        self.new_chat_btn = ctk.CTkButton(
-            chat_row, text="Новый чат", height=32, command=self.on_new_chat
+        self.new_chat_btn = GradientButton(
+            chat_row,
+            text="Новый чат",
+            height=32,
+            command=self.on_new_chat,
+            variant="primary",
         )
         self.new_chat_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
-        self.history_btn = ctk.CTkButton(
+        self.history_btn = GradientButton(
             chat_row,
             text="История",
             width=96,
             height=32,
             command=self.on_open_history,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
+            variant="secondary",
         )
         self.history_btn.pack(side="right")
-        self.cpsai_btn = ctk.CTkButton(
+        self.cpsai_btn = GradientButton(
             chat_row,
             text="CpsAI",
             width=76,
             height=32,
             command=self.on_cpsai_snapshot,
-            fg_color="transparent",
-            border_width=2,
-            border_color=("#dc2626", "#f87171"),
-            text_color=("#b91c1c", "#f87171"),
+            variant="cpsai",
         )
         self.cpsai_btn.pack(side="right", padx=(0, 5))
+        self.about_btn = GradientButton(
+            chat_row,
+            text="О программе",
+            width=116,
+            height=32,
+            command=self.on_open_about,
+            variant="secondary",
+        )
+        self.about_btn.pack(side="right", padx=(0, 5))
 
         ToolTip(
             self.new_chat_btn,
             "Начать новый чат. Текущая переписка сохранится в истории.",
+        )
+        ToolTip(
+            self.about_btn,
+            "Сведения о программе, версии, стеке и репозитории.",
         )
         ToolTip(
             self.cpsai_btn,
@@ -1323,22 +1368,22 @@ class App(ctk.CTk):
             text_color="#38BDF8",
             font=("Consolas", 9, "bold"),
         )
-        self.oled_a_plus_btn = ctk.CTkButton(
+        self.oled_a_plus_btn = GradientButton(
             self.oled_header, text="A+", command=lambda: self._oled_font_step(1),
             **_ctrl_style
         )
         self.oled_a_plus_btn.pack(side="right", padx=1)
-        self.oled_a_minus_btn = ctk.CTkButton(
+        self.oled_a_minus_btn = GradientButton(
             self.oled_header, text="A-", command=lambda: self._oled_font_step(-1),
             **_ctrl_style
         )
         self.oled_a_minus_btn.pack(side="right", padx=1)
-        self.oled_h_plus_btn = ctk.CTkButton(
+        self.oled_h_plus_btn = GradientButton(
             self.oled_header, text="H+", command=lambda: self._oled_height_step(1),
             **_ctrl_style
         )
         self.oled_h_plus_btn.pack(side="right", padx=1)
-        self.oled_h_minus_btn = ctk.CTkButton(
+        self.oled_h_minus_btn = GradientButton(
             self.oled_header, text="H-", command=lambda: self._oled_height_step(-1),
             **_ctrl_style
         )
@@ -1530,7 +1575,19 @@ class App(ctk.CTk):
             "ОБРЫВ (жёлтый), СБОЙ (красный) или ГОТОВО (зелёный).",
         )
 
-        self.tabs = ctk.CTkTabview(sidebar, width=490)
+        self.tabs = ctk.CTkTabview(
+            sidebar,
+            width=490,
+            fg_color=theme.PANEL,
+            border_width=1,
+            border_color=theme.BORDER,
+            segmented_button_fg_color=theme.PANEL_TOP,
+            segmented_button_selected_color=theme.CRIMSON_DARK,
+            segmented_button_selected_hover_color=theme.CRIMSON_HOVER,
+            segmented_button_unselected_color=theme.PANEL_TOP,
+            segmented_button_unselected_hover_color="#2D2D37",
+            text_color=theme.TEXT,
+        )
         self.tabs.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
         for tab_name in ("Модель", "Генерация", "RAG", "Сервис", "Агент"):
             tab = self.tabs.add(tab_name)
@@ -1549,7 +1606,12 @@ class App(ctk.CTk):
         )
 
         # ---------------------------- main area ---------------------------
-        main = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
+        main = GlowFrame(
+            self,
+            corner_radius=0,
+            glow_alpha=50,
+            glow_corners=("tr", "br", "tl"),
+        )
         main.grid(row=0, column=1, sticky="nsew")
         main.grid_columnconfigure(0, weight=1)
         main.grid_rowconfigure(0, weight=0)
@@ -1566,19 +1628,18 @@ class App(ctk.CTk):
             corner_radius=0,
             fg_color="transparent",
             scrollbar_fg_color="transparent",
-            scrollbar_button_color=("gray65", "gray35"),
-            scrollbar_button_hover_color=("gray50", "gray45"),
+            scrollbar_button_color="#4A4A58",
+            scrollbar_button_hover_color="#6A6A7A",
         )
         self.chat_tabs.grid(row=0, column=0, sticky="ew")
-        self.new_tab_btn = ctk.CTkButton(
+        self.new_tab_btn = GradientButton(
             tabs_row,
             text="+",
             width=30,
             height=30,
             command=self.on_new_chat,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
+            variant="secondary",
+            font=("Segoe UI", 14, "bold"),
         )
         self.new_tab_btn.grid(row=0, column=1, padx=(6, 0), sticky="n")
         ToolTip(self.new_tab_btn, "Открыть новый чат в отдельной вкладке.")
@@ -1599,46 +1660,46 @@ class App(ctk.CTk):
         # Attachment controls live right above the input field.
         attach_row = ctk.CTkFrame(main, fg_color="transparent")
         attach_row.grid(row=2, column=0, sticky="ew", padx=(10, 18), pady=(4, 2))
-        self.attach_btn = ctk.CTkButton(
+        self.attach_btn = GradientButton(
             attach_row, text="Файл…", width=82, height=28, command=self.on_attach
         )
         self.attach_btn.pack(side="left", padx=(0, 5))
-        self.clear_attach_btn = ctk.CTkButton(
+        self.clear_attach_btn = GradientButton(
             attach_row,
             text="Очистить файлы",
-            width=110,
+            width=132,
             height=28,
             command=self.on_clear_attachments,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
+            variant="secondary",
         )
         self.clear_attach_btn.pack(side="left", padx=(0, 8))
         self.attach_label = ctk.CTkLabel(
             attach_row,
             text="",
             font=("Segoe UI", 11),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             anchor="w",
         )
         self.attach_label.pack(side="left", fill="x", expand=True)
 
         history_row = ctk.CTkFrame(main, fg_color="transparent")
         history_row.grid(row=3, column=0, sticky="ew", padx=(10, 18), pady=(2, 2))
-        self.compact_action_btn = ctk.CTkButton(
+        self.compact_action_btn = GradientButton(
             history_row,
             text="Компактизация",
             width=150,
             height=30,
             command=self.on_compact_history,
+            variant="primary",
         )
         self.compact_action_btn.pack(side="left", padx=(0, 8))
-        self.smart_cleanup_btn = ctk.CTkButton(
+        self.smart_cleanup_btn = GradientButton(
             history_row,
             text="Умная очистка",
             width=150,
             height=30,
             command=self.on_smart_cleanup,
+            variant="secondary",
         )
         self.smart_cleanup_btn.pack(side="left", padx=(0, 8))
 
@@ -1647,21 +1708,27 @@ class App(ctk.CTk):
         input_frame.grid_columnconfigure(0, weight=1)
 
         self.input_box = ctk.CTkTextbox(
-            input_frame, height=88, wrap="word", font=("Segoe UI", 13)
+            input_frame,
+            height=88,
+            wrap="word",
+            font=("Segoe UI", 13),
+            fg_color=theme.INPUT_BG,
+            border_width=1,
+            border_color=theme.BORDER,
+            text_color=theme.TEXT,
         )
         self.input_box.grid(row=0, column=0, sticky="ew")
         self.input_box.bind("<Return>", self._on_enter)
         self.input_box.bind("<KP_Enter>", self._on_enter)
         self.input_box.bind("<Button-3>", self._show_input_menu)
 
-        self.stop_btn = ctk.CTkButton(
+        self.stop_btn = GradientButton(
             input_frame,
             text="СТОП ЧАТ",
             width=96,
             height=40,
             command=self.on_stop,
-            fg_color=("#b45309", "#92400e"),
-            hover_color=("#92400e", "#78350f"),
+            variant="primary",
             state="disabled",
         )
         self.stop_btn.grid(row=0, column=1, padx=(8, 0), sticky="ns")
@@ -1670,14 +1737,13 @@ class App(ctk.CTk):
             "Остановить генерацию ответа в чате (модель закончит, ничего не убьёт)",
         )
 
-        self.stop_agent_btn = ctk.CTkButton(
+        self.stop_agent_btn = GradientButton(
             input_frame,
             text="STOP AGENT",
             width=118,
             height=40,
             command=self.on_stop,
-            fg_color=("#7f1d1d", "#5b1515"),
-            hover_color=("#991b1b", "#6b1717"),
+            variant="primary",
             state="disabled",
         )
         self.stop_agent_btn.grid(row=0, column=2, padx=(8, 0), sticky="ns")
@@ -1687,12 +1753,13 @@ class App(ctk.CTk):
         )
         self.stop_agent_btn.grid_remove()
 
-        self.send_btn = ctk.CTkButton(
+        self.send_btn = GradientButton(
             input_frame,
             text="Отправить",
             width=120,
             height=40,
             command=self.on_send,
+            variant="primary",
         )
         self.send_btn.grid(row=0, column=3, padx=(8, 0), sticky="ns")
 
@@ -1702,7 +1769,7 @@ class App(ctk.CTk):
             stats_row,
             text="Контекст: — · Скорость: —",
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             anchor="w",
         )
         self.stats_label.pack(side="left")
@@ -1710,7 +1777,7 @@ class App(ctk.CTk):
             stats_row,
             text="Enter — отправить · Shift+Enter — строка · Esc — стоп",
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
         ).pack(side="right")
 
         self._lockable = [
@@ -1769,22 +1836,26 @@ class App(ctk.CTk):
 
         row = ctk.CTkFrame(tab, fg_color="transparent")
         row.pack(fill="x", padx=10)
-        self.save_profile_btn = ctk.CTkButton(
-            row, text="Сохранить", height=28, command=self.on_save_profile
+        self.save_profile_btn = GradientButton(
+            row,
+            text="Сохранить",
+            height=28,
+            command=self.on_save_profile,
+            variant="primary",
         )
         self.save_profile_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.new_profile_btn = ctk.CTkButton(
+        self.new_profile_btn = GradientButton(
             row, text="Новый", height=28, command=self.on_new_profile
         )
         self.new_profile_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.del_profile_btn = ctk.CTkButton(
+        self.del_profile_btn = GradientButton(
             row,
             text="Удалить",
             height=28,
             command=self.on_delete_profile,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.del_profile_btn.pack(side="left", fill="x", expand=True)
 
@@ -1802,14 +1873,14 @@ class App(ctk.CTk):
             "Удалить активный профиль. Настройки других профилей не изменятся.",
         )
 
-        self.import_settings_btn = ctk.CTkButton(
+        self.import_settings_btn = GradientButton(
             tab,
             text="📥 Импорт настроек",
             height=28,
             command=self._open_import_settings_dialog,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.import_settings_btn.pack(fill="x", padx=10, pady=(6, 0))
         ToolTip(
@@ -1831,14 +1902,14 @@ class App(ctk.CTk):
             dynamic_resizing=False,
         )
         self.model_menu.pack(side="left", fill="x", expand=True)
-        self.refresh_btn = ctk.CTkButton(
+        self.refresh_btn = GradientButton(
             model_row,
             text="🔄",
             width=34,
             command=self.on_refresh_models,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.refresh_btn.pack(side="right", padx=(6, 0))
         ToolTip(
@@ -1858,14 +1929,14 @@ class App(ctk.CTk):
             dynamic_resizing=False,
         )
         self.lora_menu.pack(side="left", fill="x", expand=True)
-        self.lora_refresh_btn = ctk.CTkButton(
+        self.lora_refresh_btn = GradientButton(
             lora_row,
             text="⟳",
             width=34,
             command=self.on_refresh_loras,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.lora_refresh_btn.pack(side="right", padx=(6, 0))
 
@@ -1892,7 +1963,7 @@ class App(ctk.CTk):
             tab,
             text="Контекст, LoRA, GPU-слои и потоки применяются при загрузке.",
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
@@ -1901,11 +1972,15 @@ class App(ctk.CTk):
 
         load_row = ctk.CTkFrame(tab, fg_color="transparent")
         load_row.pack(fill="x", padx=10, pady=(10, 8))
-        self.load_btn = ctk.CTkButton(
-            load_row, text="Загрузить модель", height=38, command=self.on_load_model
+        self.load_btn = GradientButton(
+            load_row,
+            text="Загрузить модель",
+            height=38,
+            command=self.on_load_model,
+            variant="primary",
         )
         self.load_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.unload_btn = ctk.CTkButton(
+        self.unload_btn = GradientButton(
             load_row,
             text="Выгрузить",
             width=112,
@@ -1913,7 +1988,7 @@ class App(ctk.CTk):
             command=self.on_unload_model,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.unload_btn.pack(side="right")
 
@@ -1942,7 +2017,14 @@ class App(ctk.CTk):
 
         self._section(tab, "СИСТЕМНЫЙ ПРОМПТ")
         self.system_box = ctk.CTkTextbox(
-            tab, height=140, wrap="word", font=("Segoe UI", 12)
+            tab,
+            height=140,
+            wrap="word",
+            font=("Segoe UI", 12),
+            fg_color=theme.INPUT_BG,
+            border_width=1,
+            border_color=theme.BORDER,
+            text_color=theme.TEXT,
         )
         self.system_box.pack(fill="both", expand=True, padx=10, pady=(0, 4))
 
@@ -1964,7 +2046,7 @@ class App(ctk.CTk):
             tab,
             text="Ползунки действуют сразу, перезагружать модель не нужно.",
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
@@ -1978,14 +2060,14 @@ class App(ctk.CTk):
             docs_row, placeholder_text="Docs", font=("Segoe UI", 12)
         )
         self.docs_entry.pack(side="left", fill="x", expand=True)
-        self.browse_btn = ctk.CTkButton(
+        self.browse_btn = GradientButton(
             docs_row,
             text="…",
             width=34,
             command=self.on_browse_docs,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.browse_btn.pack(side="right", padx=(6, 0))
 
@@ -1998,7 +2080,7 @@ class App(ctk.CTk):
             tab,
             text="У каждого профиля своя коллекция — базы не смешиваются.",
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
@@ -2013,14 +2095,14 @@ class App(ctk.CTk):
             font=("Segoe UI", 11),
         ).pack(anchor="w", padx=12, pady=(8, 6))
 
-        self.rag_btn = ctk.CTkButton(
+        self.rag_btn = GradientButton(
             tab,
             text="Обновить базу RAG",
             height=36,
             command=self.on_update_rag,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.rag_btn.pack(fill="x", padx=10, pady=(2, 6))
 
@@ -2041,7 +2123,7 @@ class App(ctk.CTk):
                 "куски и показывает источники."
             ),
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
@@ -2049,28 +2131,28 @@ class App(ctk.CTk):
 
     def _build_service_tab(self, tab):
         self._section(tab, "РЕЗЕРВНЫЕ КОПИИ")
-        self.backup_btn = ctk.CTkButton(
+        self.backup_btn = GradientButton(
             tab, text="Создать бэкап", height=34, command=self.on_backup
         )
         self.backup_btn.pack(fill="x", padx=10, pady=(0, 5))
-        self.open_backup_btn = ctk.CTkButton(
+        self.open_backup_btn = GradientButton(
             tab,
             text="Открыть папку бэкапов",
             height=32,
             command=self.on_open_backups,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.open_backup_btn.pack(fill="x", padx=10, pady=(0, 5))
-        self.restore_btn = ctk.CTkButton(
+        self.restore_btn = GradientButton(
             tab,
             text="Восстановить из ZIP",
             height=32,
             command=self.on_restore,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.restore_btn.pack(fill="x", padx=10, pady=(0, 6))
         ctk.CTkLabel(
@@ -2081,31 +2163,31 @@ class App(ctk.CTk):
                 "приложение при этом не перезаписывается."
             ),
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
         ).pack(fill="x", padx=12, pady=(0, 6))
 
         self._section(tab, "ИНСТРУМЕНТЫ")
-        self.export_btn = ctk.CTkButton(
+        self.export_btn = GradientButton(
             tab,
             text="Экспорт текущего чата",
             height=32,
             command=self.on_export_chat,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.export_btn.pack(fill="x", padx=10, pady=(0, 5))
-        self.bench_btn = ctk.CTkButton(
+        self.bench_btn = GradientButton(
             tab,
             text="Замерить скорость модели",
             height=32,
             command=self.on_benchmark,
             fg_color="transparent",
             border_width=1,
-            text_color=("gray20", "gray90"),
+            text_color=theme.TEXT,
         )
         self.bench_btn.pack(fill="x", padx=10, pady=(0, 6))
 
@@ -2116,7 +2198,7 @@ class App(ctk.CTk):
                 "Ctrl+S — сохранить профиль, Esc — остановить генерацию."
             ),
             font=("Segoe UI", 10),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             justify="left",
             wraplength=336,
             anchor="w",
@@ -2127,7 +2209,7 @@ class App(ctk.CTk):
             parent,
             text=text,
             font=("Segoe UI", 10, "bold"),
-            text_color=("gray40", "gray60"),
+            text_color=theme.CRIMSON_BRIGHT,
             anchor="w",
         ).pack(fill="x", padx=12, pady=(8, 2))
 
@@ -2364,11 +2446,14 @@ class App(ctk.CTk):
     def _add_bubble(self, role, text):
         is_user = role == "user"
         if role == "tool":
-            color = ("#d9d9d9", "#3a3a3a")
+            color = "#2A1A1E"
+            border = "#5C3439"
         elif is_user:
-            color = ("#3b82f6", "#1f6aa5")
+            color = "#7F1D1D"
+            border = theme.CRIMSON_BRIGHT
         else:
-            color = ("#e5e5e5", "#2b2b2b")
+            color = theme.PANEL_TOP
+            border = theme.BORDER
 
         outer = ctk.CTkFrame(self.chat, fg_color="transparent")
         outer.pack(fill="x", padx=6, pady=4)
@@ -2381,12 +2466,18 @@ class App(ctk.CTk):
             outer,
             text=title,
             font=("Segoe UI", 10, "bold"),
-            text_color=("gray35", "gray65"),
+            text_color=theme.TEXT_MUTED,
             anchor="w",
         )
         header.pack(anchor="e" if is_user else "w", padx=8)
 
-        bubble = ctk.CTkFrame(outer, fg_color=color, corner_radius=12)
+        bubble = ctk.CTkFrame(
+            outer,
+            fg_color=color,
+            border_width=1,
+            border_color=border,
+            corner_radius=12,
+        )
         bubble.pack(side="right" if is_user else "left")
 
         extra_menu = None
@@ -2399,8 +2490,8 @@ class App(ctk.CTk):
             bubble,
             text=text,
             wrap_px=self._wrap(),
-            bg=_appearance_color(color[0], color[1]),
-            fg="#ffffff" if is_user else _appearance_color("#111111", "#e8e8e8"),
+            bg=color,
+            fg=theme.WHITE if is_user else theme.TEXT,
             font=("Segoe UI", 13),
             extra_menu=extra_menu,
         )
@@ -2415,7 +2506,7 @@ class App(ctk.CTk):
         textbox = getattr(self.input_box, "_textbox", None)
         if textbox is None:
             return
-        menu = tk.Menu(self, tearoff=0)
+        menu = _make_menu(self)
         menu.add_command(
             label="Вырезать",
             command=lambda: textbox.event_generate("<<Cut>>"),
@@ -2474,9 +2565,9 @@ class App(ctk.CTk):
         self._clear_approval_bar()
         outer = ctk.CTkFrame(
             self.chat,
-            fg_color=("#fff7ed", "#3a2a16"),
+            fg_color=theme.PANEL,
             border_width=1,
-            border_color=("#f59e0b", "#b45309"),
+            border_color=theme.CRIMSON,
             corner_radius=10,
         )
         outer.pack(fill="x", padx=6, pady=6)
@@ -2486,7 +2577,7 @@ class App(ctk.CTk):
             text=f"⚠ AGENT WAIT: разрешить {tool_name}?",
             font=("Segoe UI", 12, "bold"),
             anchor="w",
-            text_color=("#92400e", "#fbbf24"),
+            text_color=theme.GOLD,
         ).pack(anchor="w", padx=12, pady=(8, 2))
 
         ctk.CTkLabel(
@@ -2495,22 +2586,27 @@ class App(ctk.CTk):
             justify="left",
             anchor="w",
             font=("Consolas", 11),
+            text_color=theme.TEXT,
             wraplength=self._wrap(),
         ).pack(anchor="w", padx=12)
 
         row = ctk.CTkFrame(outer, fg_color="transparent")
         row.pack(anchor="w", padx=12, pady=8)
-        ctk.CTkButton(
-            row, text="Allow / Разрешить", width=150, height=28,
+        GradientButton(
+            row,
+            text="Allow / Разрешить",
+            width=150,
+            height=28,
+            variant="primary",
             command=lambda: self._agent_approve(True),
-            fg_color=("#15803d", "#166534"),
-            hover_color=("#166534", "#14532d"),
         ).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(
-            row, text="Deny / Запретить", width=150, height=28,
+        GradientButton(
+            row,
+            text="Deny / Запретить",
+            width=150,
+            height=28,
+            variant="secondary",
             command=lambda: self._agent_approve(False),
-            fg_color=("#b91c1c", "#7f1d1d"),
-            hover_color=("#991b1b", "#6b1717"),
         ).pack(side="left")
 
         self._approval_bar = outer
@@ -3381,12 +3477,10 @@ class App(ctk.CTk):
             tab = ctk.CTkFrame(
                 self.chat_tabs,
                 corner_radius=6,
-                fg_color=("gray70", "gray30") if active else ("gray82", "gray22"),
+                fg_color="#7F1D1D" if active else theme.PANEL_TOP,
                 border_width=1,
                 border_color=(
-                    ("#9ca3af", "#4b5563")
-                    if active
-                    else ("gray70", "gray35")
+                    theme.CRIMSON_BRIGHT if active else theme.BORDER
                 ),
                 height=30,
             )
@@ -3395,18 +3489,17 @@ class App(ctk.CTk):
                 tab,
                 text=display,
                 font=("Segoe UI", 11, "bold" if active else "normal"),
+                text_color=theme.WHITE if active else theme.TEXT_DIM,
                 anchor="w",
             )
             label.pack(side="left", padx=(8, 2), pady=3)
-            close = ctk.CTkButton(
+            close = GradientButton(
                 tab,
                 text="×",
                 width=20,
                 height=20,
-                fg_color="transparent",
-                hover_color=("#dc2626", "#7f1d1d"),
-                text_color=("gray20", "gray90"),
-                font=("Segoe UI", 13),
+                variant="secondary",
+                font=("Segoe UI", 12, "bold"),
                 command=lambda sid=session_id: self._close_chat_tab(sid),
             )
             close.pack(side="left", padx=(0, 4), pady=3)
@@ -3464,7 +3557,7 @@ class App(ctk.CTk):
 
     def _show_session_menu(self, event, session_id, parent_window=None):
         parent = parent_window or self
-        menu = tk.Menu(self, tearoff=0)
+        menu = _make_menu(self)
         menu.add_command(
             label="Открыть", command=lambda sid=session_id: self._open_session(sid)
         )
@@ -3522,6 +3615,7 @@ class App(ctk.CTk):
         win.transient(self)
         try:
             win.grab_set()
+            win.after(60, lambda: win.winfo_exists() and win.grab_set())
         except Exception:
             pass
 
@@ -3533,6 +3627,7 @@ class App(ctk.CTk):
                 pass
             win.destroy()
 
+        win.bind("<Escape>", lambda _event: (close(), "break")[1])
         win.protocol("WM_DELETE_WINDOW", close)
 
         ctk.CTkLabel(
@@ -3542,7 +3637,7 @@ class App(ctk.CTk):
             win,
             text="Вставь JSON, строки «ключ: значение» или Markdown-таблицу.",
             font=("Segoe UI", 11),
-            text_color=("gray40", "gray60"),
+            text_color=theme.TEXT_MUTED,
             anchor="w",
             justify="left",
             wraplength=488,
@@ -3553,33 +3648,35 @@ class App(ctk.CTk):
             height=10,
             wrap="word",
             font=("Consolas", 10),
-            bg="#1e1e1e",
-            fg="#e8e8e8",
-            insertbackground="#e8e8e8",
+            bg=theme.INPUT_BG,
+            fg=theme.TEXT,
+            insertbackground=theme.TEXT,
+            selectbackground=theme.CRIMSON_DARK,
+            selectforeground=theme.WHITE,
             relief="flat",
             highlightthickness=1,
-            highlightbackground="#3a3a3a",
+            highlightbackground=theme.BORDER,
+            highlightcolor=theme.CRIMSON,
         )
         text_box.pack(fill="both", expand=True, padx=16, pady=(0, 6))
 
         btn_row = ctk.CTkFrame(win, fg_color="transparent")
         btn_row.pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkButton(
+        GradientButton(
             btn_row,
             text="Вставить из буфера",
             width=170,
             height=28,
+            variant="primary",
             command=lambda: _paste(),
         ).pack(side="left")
-        ctk.CTkButton(
+        GradientButton(
             btn_row,
             text="Очистить",
             width=100,
             height=28,
+            variant="secondary",
             command=lambda: _clear(),
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
         ).pack(side="left", padx=(8, 0))
 
         ctk.CTkLabel(
@@ -3589,7 +3686,7 @@ class App(ctk.CTk):
             win,
             text="Ничего не распознано.",
             font=("Segoe UI", 11),
-            text_color=("gray30", "gray70"),
+            text_color=theme.TEXT_DIM,
             anchor="w",
             justify="left",
             wraplength=488,
@@ -3599,21 +3696,20 @@ class App(ctk.CTk):
 
         action_row = ctk.CTkFrame(win, fg_color="transparent")
         action_row.pack(fill="x", padx=16, pady=(0, 14))
-        ctk.CTkButton(
+        GradientButton(
             action_row,
             text="Применить и сохранить",
             height=32,
+            variant="primary",
             command=lambda: _apply(),
         ).pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ctk.CTkButton(
+        GradientButton(
             action_row,
             text="Отмена",
             height=32,
             width=110,
+            variant="secondary",
             command=close,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
         ).pack(side="right")
 
         def _parse():
@@ -4868,15 +4964,7 @@ class App(ctk.CTk):
 
         self._install_edit_bindings(self)
 
-        self._input_menu = tk.Menu(
-            self,
-            tearoff=0,
-            bg="#1A1A1A",
-            fg="#E5E5E5",
-            activebackground="#333333",
-            activeforeground="#FFFFFF",
-            bd=0,
-        )
+        self._input_menu = _make_menu(self)
         for label, action in (
             ("Вырезать", "cut"),
             ("Копировать", "copy"),
@@ -4970,6 +5058,183 @@ class App(ctk.CTk):
         finally:
             self._input_menu.grab_release()
 
+    def on_open_about(self):
+        """Modal 'About' window styled like the app's dark/crimson theme."""
+        if self._about_win is not None and self._about_win.winfo_exists():
+            self._about_win.lift()
+            self._about_win.focus_force()
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._about_win = win
+        win.title("О программе — LOCAL AI")
+        win.transient(self)
+        win.resizable(False, False)
+
+        def close():
+            self._about_win = None
+            try:
+                win.grab_release()
+            except Exception:
+                pass
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Escape>", lambda _event: (close(), "break")[1])
+
+        root = GlowFrame(
+            win,
+            corner_radius=0,
+            glow_alpha=65,
+            glow_corners=("tl", "tr", "bl", "br"),
+        )
+        root.pack(fill="both", expand=True)
+
+        title_row = ctk.CTkFrame(root, fg_color="transparent")
+        title_row.pack(fill="x", padx=28, pady=(24, 0))
+        ctk.CTkLabel(
+            title_row,
+            text=theme.APP_NAME,
+            font=("Segoe UI", 28, "bold"),
+            text_color=theme.TEXT,
+        ).pack(side="left")
+        ctk.CTkLabel(
+            title_row,
+            text=f"v{theme.APP_VERSION}",
+            font=("Segoe UI", 12, "bold"),
+            fg_color=theme.CRIMSON_DARK,
+            text_color=theme.WHITE,
+            corner_radius=8,
+            padx=10,
+            pady=3,
+        ).pack(side="right", pady=4)
+
+        ctk.CTkLabel(
+            root,
+            text="Локальная офлайн-студия ИИ · профили · LoRA · RAG · Агент",
+            font=("Segoe UI", 12),
+            text_color=theme.TEXT_DIM,
+            anchor="w",
+        ).pack(fill="x", padx=28, pady=(2, 0))
+
+        ctk.CTkFrame(root, height=2, fg_color=theme.CRIMSON).pack(
+            fill="x", padx=28, pady=(12, 10)
+        )
+
+        ctk.CTkLabel(
+            root,
+            text=(
+                "LOCAL AI — локальная офлайн-студия для Windows: запускает "
+                "любые GGUF-модели через llama.cpp/CUDA без сети и "
+                "искусственных ограничений. Чат, RAG, LoRA, ReAct-агент, "
+                "трёхэтапный конвейер, телеметрия и диагностика CpsAI."
+            ),
+            font=("Segoe UI", 12),
+            text_color=theme.TEXT,
+            justify="left",
+            wraplength=644,
+            anchor="w",
+        ).pack(fill="x", padx=28, pady=(0, 12))
+
+        build_text = (
+            "PyInstaller onedir EXE · Windows"
+            if getattr(sys, "frozen", False)
+            else "Python GUI · Windows"
+        )
+        rows = [
+            ("Приложение", f"{theme.APP_NAME} · {theme.APP_VERSION}"),
+            ("Дата сборки", theme.APP_RELEASE_DATE),
+            ("Движок", "llama.cpp / llama-cpp-python · CUDA · GGUF"),
+            ("Интерфейс", "Python 3.11 · CustomTkinter 6 · Pillow"),
+            (
+                "Возможности",
+                "LoRA + сила, ChromaDB RAG, ReAct-агент (7 инструментов), "
+                "3-этапный конвейер, CpsAI-диагностика",
+            ),
+            ("Стек", "Windows · CUDA · ChromaDB · sentence-transformers"),
+            ("Сборка", build_text),
+            ("Автор", theme.APP_AUTHOR),
+            ("Репозиторий", theme.APP_REPO_URL),
+            (
+                "Лицензия",
+                f"{theme.APP_LICENSE} · © 2026 {theme.APP_AUTHOR}",
+            ),
+        ]
+
+        card = ctk.CTkFrame(
+            root,
+            fg_color=theme.PANEL_TOP,
+            border_width=1,
+            border_color=theme.BORDER,
+            corner_radius=12,
+        )
+        card.pack(fill="x", padx=28)
+        card.grid_columnconfigure(0, weight=0)
+        card.grid_columnconfigure(1, weight=1)
+        for idx, (key, value) in enumerate(rows):
+            ctk.CTkLabel(
+                card,
+                text=key,
+                font=("Segoe UI", 10, "bold"),
+                text_color=theme.TEXT_MUTED,
+                anchor="w",
+                width=112,
+            ).grid(row=idx, column=0, sticky="nw", padx=(14, 8), pady=5)
+            ctk.CTkLabel(
+                card,
+                text=value,
+                font=("Segoe UI", 11),
+                text_color=theme.TEXT,
+                anchor="w",
+                justify="left",
+                wraplength=490,
+            ).grid(row=idx, column=1, sticky="w", padx=(0, 14), pady=5)
+
+        footer = ctk.CTkFrame(root, fg_color="transparent")
+        footer.pack(fill="x", padx=28, pady=(14, 18))
+        GradientButton(
+            footer,
+            text="Закрыть",
+            width=140,
+            height=36,
+            variant="primary",
+            command=close,
+        ).pack(side="right")
+        ctk.CTkLabel(
+            footer,
+            text=f"© 2026 {theme.APP_AUTHOR} · локальный ИИ без облака",
+            font=("Segoe UI", 10),
+            text_color=theme.TEXT_MUTED,
+        ).pack(side="left", pady=8)
+
+        w, h = 700, 640
+        self.update_idletasks()
+        try:
+            x = self.winfo_rootx() + max(0, (self.winfo_width() - w) // 2)
+            y = self.winfo_rooty() + max(0, (self.winfo_height() - h) // 2)
+            win.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            win.geometry(f"{w}x{h}")
+
+        def _activate():
+            if not win.winfo_exists():
+                return
+            try:
+                win.lift()
+                win.focus_force()
+                win.grab_set()
+            except Exception:
+                pass
+
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+        win.after(80, _activate)
+
     def on_open_history(self):
         if self._history_win is not None and self._history_win.winfo_exists():
             self._history_win.lift()
@@ -5016,51 +5281,50 @@ class App(ctk.CTk):
                     ),
                 )
 
-            ctk.CTkButton(
+            GradientButton(
                 row,
                 text="Открыть",
                 width=80,
                 height=28,
+                variant="primary",
                 command=lambda sid=session_id: (
                     self._open_session(sid),
                     close(),
                 ),
             ).pack(side="right", padx=(4, 8), pady=6)
-            ctk.CTkButton(
+            GradientButton(
                 row,
                 text="Имя",
                 width=56,
                 height=28,
+                variant="secondary",
                 command=lambda sid=session_id, w=win: self._rename_session(sid, w),
-                fg_color="transparent",
-                border_width=1,
-                text_color=("gray20", "gray90"),
             ).pack(side="right", padx=4, pady=6)
-            ctk.CTkButton(
+            GradientButton(
                 row,
                 text="Удалить",
-                width=76,
+                width=82,
                 height=28,
+                variant="secondary",
                 command=lambda sid=session_id, w=win: self._delete_session(sid, w),
-                fg_color="transparent",
-                border_width=1,
-                text_color=("#b91c1c", "#f87171"),
             ).pack(side="right", padx=4, pady=6)
 
         bottom = ctk.CTkFrame(win, fg_color="transparent")
         bottom.pack(fill="x", padx=12, pady=(0, 12))
-        ctk.CTkButton(
+        GradientButton(
             bottom,
             text="Экспорт текущего чата",
             width=190,
+            variant="secondary",
             command=self.on_export_chat,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray90"),
         ).pack(side="left")
-        ctk.CTkButton(bottom, text="Закрыть", width=110, command=close).pack(
-            side="right"
-        )
+        GradientButton(
+            bottom,
+            text="Закрыть",
+            width=110,
+            variant="secondary",
+            command=close,
+        ).pack(side="right")
 
     def _refresh_history_window(self):
         if self._history_win is not None and self._history_win.winfo_exists():
@@ -5724,8 +5988,7 @@ class App(ctk.CTk):
 
 
 def main():
-    ctk.set_appearance_mode("dark")
-    ctk.set_default_color_theme("blue")
+    apply_theme()
 
     # Heavy imports happen inside the error handler: broken llama_cpp DLL,
     # missing AVX or a damaged config.json must not end in a silent close.
