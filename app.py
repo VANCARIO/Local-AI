@@ -68,6 +68,17 @@ else:
 # engine.py and rag.py use relative paths ("Models AI", "chroma_db", ...)
 os.chdir(BASE_DIR)
 
+
+def _mask_local_root(text: str) -> str:
+    """Hide the local application directory prefix in UI-visible log lines."""
+    if not text:
+        return text
+    roots = {str(BASE_DIR), BASE_DIR.as_posix()}
+    for root in roots:
+        if root and root not in (".", "/", "\\"):
+            text = text.replace(root, "<APP_DIR>")
+    return text
+
 # engine.py is imported lazily (see _load_engine_class): a broken llama_cpp
 # DLL, missing AVX or a damaged config.json must produce a readable message
 # box instead of a silent crash during module import.
@@ -5483,7 +5494,7 @@ class App(ctk.CTk):
             messagebox.showinfo(
                 "Восстановление",
                 f"Распаковано в:\n{target}\n\n"
-                "Закрой приложение и скопируй нужные файлы в F:\\LOCAL AI.",
+                "Закрой приложение и скопируй нужные файлы в папку приложения.",
                 parent=self,
             )
             os.startfile(str(target))
@@ -5756,7 +5767,10 @@ class App(ctk.CTk):
                     self._restore_status()
 
                 elif kind == "pipeline_log":
-                    self._add_bubble("tool", "🔧 [pipeline] " + str(data))
+                    msg = _mask_local_root(str(data))
+                    if not msg.lstrip().startswith("[pipeline]"):
+                        msg = "[pipeline] " + msg
+                    self._add_bubble("tool", "🔧 " + msg)
                     self._scroll_bottom()
 
                 elif kind == "pipeline_status":
