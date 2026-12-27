@@ -18,6 +18,10 @@ Unrestricted offline local AI desktop app (Windows): llama.cpp/CUDA GGUF chat, L
 local-llm, llama-cpp, rag, ai-agent, customtkinter, windows, offline-ai, chromadb
 ```
 
+## License
+
+MIT (`LICENSE`, Copyright (c) 2026 VANCARIO). GitHub detects it automatically and shows **MIT license** in the repository About block.
+
 ## Suggested GitHub commands
 
 Create a new public repository from this local folder (run only when ready — not executed automatically):

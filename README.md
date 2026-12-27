@@ -221,3 +221,11 @@ Ready-to-fill screenshot slots are listed in [`Docs/screenshots/README.md`](Docs
 - Модели, LoRA-адаптеры, ChromaDB, бэкапы, рабочая папка и история чата локальные и игнорируются git — свои GGUF-файлы нужно положить самому.
 - Во время работы приложение не делает сетевых запросов; для офлайн-RAG нужен локальный кэш Hugging Face для `intfloat/multilingual-e5-small`.
 - GUI при сохранении/закрытии записывает в `profiles.json` нормализованные абсолютные пути к рабочей папке и модели; в репозитории лежит чистая относительная заготовка.
+
+---
+
+## License / Лицензия
+
+MIT License — see [`LICENSE`](LICENSE). Copyright (c) 2026 VANCARIO.
+
+Лицензия MIT — см. [`LICENSE`](LICENSE). Copyright (c) 2026 VANCARIO.
