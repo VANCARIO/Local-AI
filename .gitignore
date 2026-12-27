@@ -13,8 +13,6 @@ LoRA/*
 Cpp/
 Datasets/
 chroma_db/
-backups/*
-!backups/.gitkeep
 workspace/
 dist/
 build/
@@ -32,6 +30,14 @@ build/
 profiles.json.bak*
 startup_error.log
 Current program settings for AI.md.tmp
+
+# Internal working files (kept locally, not published)
+HANDOFF.md
+AGENTS.md
+REPO_METADATA.md
+Current program settings for AI.md
+FINAL TECHNICAL SPECIFICATION v2.1 Controlled.md
+backups/
 
 # Secrets / local environment
 .env

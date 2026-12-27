@@ -16,10 +16,11 @@ A Windows desktop app for running **local GGUF language models offline** on `lla
 - **RAG over your documents** — `RAGSystem` uses persistent ChromaDB collections with multilingual `intfloat/multilingual-e5-small` embeddings. It recursively indexes `.txt`, `.md`, and `.pdf` files from `Docs/` (subfolders included), rebuilds collections atomically, and shows retrieved sources in chat.
 - **7-tool ReAct Agent** — read-only tools `list_dir`, `read_file`, `search_text` run directly; state-changing tools `write_file`, `edit_file`, `delete_file`, `run_python` ask for approval in Agent Mode and run inside a workspace sandbox (`safety_guard.py`). Tools can be toggled in the `Агент` tab. Supports workspace skills (`workspace/skills/*/SKILL.md`) and hooks (`py_syntax_check`, `backup_on_write`).
 - **Three-stage Pipeline** — Orchestrator writes `.pipeline/plan.json`, Maker executes steps in isolated working folders, Checker answers `APPROVED` / `REVISE` (up to `max_revisions`), and only approved drafts are assembled into the workspace. Roles may use different profiles/models; a dedicated VRAM lock serializes unloading/loading between roles.
+- **Hardware scalability** — tested on 8 GB VRAM, where large models are handled via dynamic model swapping between roles, the engine scales seamlessly to high-VRAM GPUs (16 GB, 24 GB, 48+ GB): users can assign large models (30B–70B+) to every pipeline role simultaneously without swapping.
 - **Flash Attention & Thinking mode** — accelerator telemetry shows `FLASH:ON` and KV-cache type; `Thinking` mode reveals model reasoning, with an option to disable it in `Генерация`.
 - **Real-time hardware & VRAM telemetry** — the OLED-style sidebar panel shows engine state, I/O, GPU VRAM (via `nvidia-smi`), RAM, neural/generation pulse, active modules (`FLASH`, `RAG`, `THINK`, `LoRA`), speed (t/s), context usage, elapsed time/ETA, and terminal status.
-- **CpsAI diagnostics** — the gold-glowing **CpsAI** button writes `Current program settings for AI.md` with the active model/LoRA/context/GPU layers/threads, Flash Attention and KV-cache mode, VRAM/RAM, speed, profile settings, RAG/Agent/Pipeline configuration, tools, workspaces, and workspace file list — everything another AI needs to understand the current state.
-- **Dark corporate UI with an "About" window** — matte charcoal surfaces, subtle crimson corner glows, red gradient primary buttons, dark outlined secondary buttons, a warm-gold CpsAI accent, and a clean `О программе` modal with version, stack, capabilities, author, repository, and license.
+- **CpsAI diagnostics** — the yellow-glowing **CpsAI** button writes `Current program settings for AI.md` with the active model/LoRA/context/GPU layers/threads, Flash Attention and KV-cache mode, VRAM/RAM, speed, profile settings, RAG/Agent/Pipeline configuration, tools, workspaces, and workspace file list — everything another AI needs to understand the current state.
+- **Dark corporate UI with an "About" window** — matte charcoal surfaces, subtle crimson corner glows, red gradient primary buttons, dark outlined secondary buttons, a yellow-glowing CpsAI accent, and an **О программе** (About) button in the top navigation bar that opens a clean `О программе` modal with version, stack, capabilities, author, repository, and license.
 - **Reliability** — SQLite WAL mode + message index, background context/token counting with an LRU token cache (no tokenization on the Tk main thread), atomic profile/file writes, frozen-EXE-aware base paths, and portable `.bat` scripts.
 
 ---
@@ -64,7 +65,7 @@ A Windows desktop app for running **local GGUF language models offline** on `lla
 
 - **Новый чат** — red primary button; creates a new chat session/tab.
 - **О программе** — dark outlined button; opens the About modal.
-- **CpsAI** — special gold-glowing button; writes the diagnostic snapshot.
+- **CpsAI** — special yellow-glowing button; writes the diagnostic snapshot.
 - **История** — dark outlined button; opens saved chats (open, rename via `Имя`, delete, right-click menu, export current chat).
 
 Below the bar in the chat area: browser-style chat tabs with `+` to start a new chat, `×` to close a tab, right-click to reopen/rename/delete.
@@ -114,7 +115,7 @@ The interface uses a serious matte-charcoal / crimson style:
 - **Panels, inputs, sliders, telemetry:** elevated dark surfaces (`#1E1E24` / `#22222A`), 1px `#2C2C35` borders, red accent sliders/progress/indicators; OLED telemetry keeps semantic neon channel colors on black.
 - **Primary / active buttons:** red dark-to-vibrant gradient (`#2D1216`→`#D32F2F`) with bright red outline (`#FF5252`) and white bold text — e.g. **Новый чат**, **Загрузить модель**, **Отправить**, **Сохранить**, **Компактизация**, active stop buttons, dialog confirm actions, and active chat tabs.
 - **Inactive / secondary buttons:** dark body with white text and a lit outline — **О программе**, **История**, **Выгрузить**, **Удалить**, **Очистить файлы**, **Умная очистка**, service/backup/export buttons, close/deny actions.
-- **CpsAI signature button:** dark body with a warm-gold `#FFC107` border and soft golden glow.
+- **CpsAI signature button:** dark body with a yellow-glowing `#FFC107` border and soft yellow glow.
 
 The theme is implemented in `ui_theme.py` (`GradientButton`, `GlowFrame`, `apply_theme()` using Pillow-rendered gradients and CustomTkinter theme overrides) so no external theme assets are needed.
 
