@@ -27,6 +27,8 @@ A Windows desktop app for running **local GGUF language models offline** on `lla
 
 ## Quick Start
 
+> **Prebuilt Windows x64 package:** download [`LOCAL-AI-v1.0.0-win64.zip`](https://github.com/VANCARIO/Local-AI/releases/download/v1.0.0/LOCAL-AI-v1.0.0-win64.zip) from [GitHub Releases v1.0.0](https://github.com/VANCARIO/Local-AI/releases/tag/v1.0.0), extract it, put your `.gguf` files into `LocalAI\Models AI\`, and run `LocalAI\LocalAI.exe` (no Python install needed). Models are not bundled.
+
 ### Requirements
 
 - Windows 10/11 x64, Python 3.11
@@ -151,7 +153,7 @@ Verified on 2026-12-26–27 on Windows, RTX 2080 SUPER 8 GB:
 - 7B Pipeline passed (~13 s); real mixed-model combo 30B Orchestrator → 7B Maker → 30B Checker passed (~44 s) with approved `hello.txt`.
 - `Docs/` indexed into production `chroma_db` collection `knowledge_base`: 100 chunks from 7 files; retrieval verified in a temporary base and in the real GUI.
 - **UI redesign + About (2026-12-27):** `ui_theme.py` and dark/crimson styles verified in a real Tk mainloop run — red primary vs dark outlined button variants, OLED/tabs/Agent tab rendering, About modal content (name, version, MIT, repo, stack), Escape/button close, and bubble/menu styling. Full GUI end-to-end suite passed **17/17**: template profile/workspace/model resolution, 7B load, standard chat, RAG retrieval with sources, Agent `read_file`, Pipeline creating/approving `hello.txt`, background context counter, CpsAI snapshot, clean shutdown. No tokenization on the Tk main thread during CpsAI.
-- **Standalone EXE:** `BUILD_EXE.bat` (PyInstaller 6.22.3) built a local `dist\LocalAI\LocalAI.exe` onedir (~1.71 GB) and the frozen EXE was smoke-tested before the UI redesign (loads Qwen2.5-Coder-7B, answered `2+2` → `4`, CpsAI snapshot, WAL history, clean close). `dist/` and `build/` are git-ignored; no prebuilt EXE is published, and the UI redesign has not yet been rebuilt into the EXE.
+- **Standalone EXE v1.0.0 (2026-12-27):** `BUILD_EXE.bat` (PyInstaller 6.22.3) rebuilt `dist\LocalAI\LocalAI.exe` with the Dark Crimson UI, About modal, and privacy path fixes. The redesigned EXE was smoke-tested: it launches, renders the updated UI (`О программе` and yellow-glowing `CpsAI` present), and closes cleanly. The clean archive `dist\LOCAL-AI-v1.0.0-win64.zip` (~1005 MB, 8,424 files, no models/logs/chat history/ChromaDB) is published at [GitHub Releases v1.0.0](https://github.com/VANCARIO/Local-AI/releases/tag/v1.0.0); ZIP SHA-256 `138772f3289578a2629dd37bc0d482fbf99f8e2a6299616108563f10abacc54f`, EXE SHA-256 `c6163ba87c4775fdc9231bba28c8553a3bc212e231bb5cd7418b87c6a245b879`. The new frozen EXE was not run through live model inference in this smoke check; the earlier pre-redesign EXE passed live 7B chat (`2+2` → `4`), CpsAI snapshot, WAL history, and clean close. `dist/` and `build/` remain git-ignored.
 - No automated test runner is committed yet; verification used temporary scripts outside the repository.
 
 ---
@@ -185,8 +187,7 @@ Real captures from the redesigned app running locally on `Qwen2.5-Coder-7B-Instr
 ## Known Limitations
 
 - Windows-only GUI (no Linux/macOS packaging yet).
-- `BUILD_EXE.bat` builds a local onedir EXE (`dist\LocalAI\LocalAI.exe`, ~1.7 GB); output is git-ignored and no prebuilt EXE is published. Run via Python with `START_AI_MODEL.bat` or build with `BUILD_EXE.bat` (PyInstaller is installed automatically if missing). Models are not bundled — copy `.gguf` files into `dist\LocalAI\Models AI\`.
-- The existing `dist\LocalAI` EXE was built before the UI redesign and does not include `ui_theme.py`/About changes until rebuilt.
+- `BUILD_EXE.bat` builds a local onedir EXE (`dist\LocalAI\LocalAI.exe`, ~1.7 GB); build output is git-ignored. A prebuilt Windows x64 package is available at [GitHub Releases v1.0.0](https://github.com/VANCARIO/Local-AI/releases/tag/v1.0.0) (`LOCAL-AI-v1.0.0-win64.zip`); alternatively run from source with `START_AI_MODEL.bat` or rebuild with `BUILD_EXE.bat` (PyInstaller is installed automatically if missing). Models are not bundled — copy `.gguf` files into `Models AI\` (or `dist\LocalAI\Models AI\` for a local build).
 - RAG indexing is manual (add files to `Docs/` and rebuild from the `RAG` tab); there is no background filesystem watcher.
 - On 8 GB VRAM, 30B models need reduced `n_gpu_layers` and `n_ctx` (e.g. `20` / `6144`); larger GPUs can offload more layers or use `n_gpu_layers = -1`.
 - Models, LoRA adapters, ChromaDB, backups, workspace data, and chat history are local and git-ignored — bring your own GGUF files.
