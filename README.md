@@ -156,19 +156,29 @@ Verified on 2026-12-26–27 on Windows, RTX 2080 SUPER 8 GB:
 
 ---
 
-## Screenshots (Placeholders)
+## Screenshots
 
-Screenshot slots are listed in [`Docs/screenshots/README.md`](Docs/screenshots/README.md):
+Real captures from the redesigned app running locally on `Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf` with a privacy-safe demo workspace (`workspace\demo`). See [`Docs/screenshots/README.md`](Docs/screenshots/README.md) for the inventory.
 
-| Planned file | Scene |
-|---|---|
-| `Docs/screenshots/main-chat.png` | Main window: dark/crimson UI, loaded model, chat bubbles, OLED telemetry |
-| `Docs/screenshots/rag.png` | RAG tab and an answer with retrieved sources |
-| `Docs/screenshots/agent.png` | Agent tab with tools, workspace, hooks, and pipeline settings |
-| `Docs/screenshots/pipeline.png` | Pipeline run: statuses, plan, approved step, and final file |
-| `Docs/screenshots/cpsai.png` | CpsAI diagnostic snapshot |
+### Main window & chat
 
-The `О программе` modal is shown above; no real screenshots are committed yet.
+![LOCAL AI main window: dark charcoal/crimson UI, loaded 7B model, question and answer bubbles, OLED telemetry with Flash Attention](Docs/screenshots/main-chat.png)
+
+### RAG over project documents
+
+![RAG tab with the knowledge_base collection and a chat answer listing retrieved sources from Docs](Docs/screenshots/rag.png)
+
+### Agent Mode: tools, workspace and pipeline settings
+
+![Agent tab with Agent Mode enabled, workspace\demo, all seven tools, hooks, and a read_file tool result](Docs/screenshots/agent.png)
+
+### Three-stage pipeline run
+
+![Pipeline run on the Модель tab: approved step log, copied hello.txt, and completed status](Docs/screenshots/pipeline.png)
+
+### CpsAI diagnostic snapshot
+
+![Current program settings for AI.md open in dark Notepad++ showing model, Flash Attention/KV cache, tools, pipeline and workspace files](Docs/screenshots/cpsai.png)
 
 ---
 

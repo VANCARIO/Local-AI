@@ -1,13 +1,13 @@
-# Screenshots checklist
+# Screenshots
 
-Add PNG screenshots here and keep the filenames below so the main `README.md` can embed them later.
+Real UI screenshots captured from the redesigned app running locally on `Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf` with RTX 2080 SUPER 8 GB. They are embedded in `README.md` and `README_RU.md`.
 
-| File | What to capture |
+| File | Scene |
 |---|---|
-| `main-chat.png` | Main window: loaded model, chat conversation, OLED telemetry panel (speed, context, VRAM) |
-| `rag.png` | `RAG` tab / chat answer with retrieved sources from `Docs/` |
-| `agent.png` | `Агент` tab: Agent Mode, workspace, 7 tools (including `edit_file`), hooks/skills, Pipeline Mode and role selectors |
-| `pipeline.png` | Finished Pipeline run: statuses/plan, approved step and resulting `hello.txt` in the workspace |
-| `cpsai.png` | CpsAI button/snapshot file open in an editor showing model, Flash Attention/KV, tools, pipeline and workspace files |
+| `main-chat.png` | Main window: dark charcoal/crimson UI, 7B model online, question/answer chat bubbles, OLED telemetry (VRAM, speed, Flash Attention, context) |
+| `rag.png` | `RAG` tab with `knowledge_base` collection and a chat answer listing retrieved sources from `Docs/` |
+| `agent.png` | `Агент` tab: Agent Mode, workspace `workspace\demo`, all 7 tools, hooks/skills, Pipeline controls, and a `read_file` tool result |
+| `pipeline.png` | Pipeline profile run (`Модель` tab): approved step log, approved artifact tree, copied `hello.txt`, and completion status |
+| `cpsai.png` | `Current program settings for AI.md` open in dark Notepad++ showing model, Flash Attention/KV cache, tools, pipeline roles, and workspace files |
 
-Suggested capture: window width >= 1280 px, dark theme, Russian or English UI acceptable. Do not include personal paths or secrets.
+Privacy: the demo workspace path is shown relative (`workspace\demo` / `<APP_DIR>`), with no personal paths or secrets. Do not include local drive paths or secrets in future screenshots.

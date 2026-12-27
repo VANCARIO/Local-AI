@@ -48,3 +48,6 @@ Thumbs.db
 desktop.ini
 .DS_Store
 .superpowers/
+
+# Local clean-export staging folder (not published from main repo)
+ДЛЯ ГИТХАБА/

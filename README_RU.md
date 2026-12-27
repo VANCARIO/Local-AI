@@ -156,19 +156,29 @@
 
 ---
 
-## Скриншоты (заготовки)
+## Скриншоты
 
-Список мест под скриншоты — в [`Docs/screenshots/README.md`](Docs/screenshots/README.md):
+Реальные снимки обновлённого интерфейса при локальном запуске на `Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf` с демо-рабочей папкой без личных путей (`workspace\demo`). Список файлов — в [`Docs/screenshots/README.md`](Docs/screenshots/README.md).
 
-| Планируемый файл | Сцена |
-|---|---|
-| `Docs/screenshots/main-chat.png` | Главное окно: тёмно-багровый интерфейс, загруженная модель, пузыри чата, OLED-телеметрия |
-| `Docs/screenshots/rag.png` | Вкладка RAG и ответ с найденными источниками |
-| `Docs/screenshots/agent.png` | Вкладка «Агент» с инструментами, рабочей папкой, хуками и настройками конвейера |
-| `Docs/screenshots/pipeline.png` | Прогон конвейера: статусы, план, одобренный шаг и итоговый файл |
-| `Docs/screenshots/cpsai.png` | Диагностический снимок CpsAI |
+### Главное окно и чат
 
-Окно `О программе` показано в README выше; реальные скриншоты пока не закоммичены.
+![Главное окно LOCAL AI: тёмно-багровый интерфейс, загруженная модель 7B, пузыри вопроса и ответа, OLED-телеметрия с Flash Attention](Docs/screenshots/main-chat.png)
+
+### RAG по документам проекта
+
+![Вкладка RAG с коллекцией knowledge_base и ответ в чате со списком найденных источников из Docs](Docs/screenshots/rag.png)
+
+### Режим Агента: инструменты, рабочая папка и настройки конвейера
+
+![Вкладка «Агент» с включённым Agent Mode, папкой workspace\demo, всеми семью инструментами, хуками и результатом read_file](Docs/screenshots/agent.png)
+
+### Прогон трёхэтапного конвейера
+
+![Прогон конвейера на вкладке «Модель»: одобренный шаг, скопированный hello.txt и статус завершения](Docs/screenshots/pipeline.png)
+
+### Диагностический снимок CpsAI
+
+![Файл Current program settings for AI.md в тёмном Notepad++ с моделью, Flash Attention/KV-кэшем, инструментами, конвейером и файлами рабочей папки](Docs/screenshots/cpsai.png)
 
 ---
 
