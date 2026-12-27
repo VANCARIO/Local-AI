@@ -37,7 +37,7 @@
 **Files:**
 - Modify: `safety_guard.py:85-126`, `safety_guard.py:214-226`
 - Modify: `agent_tools.py:33-38`, `agent_tools.py:162-167`, `agent_tools.py:280-284`, `agent_tools.py:409-410`, `agent_tools.py:470-488`
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_sandbox.py`
+- Test: `<TEMP>\opencode\check_sandbox.py`
 
 **Interfaces:**
 - Produces: `SafetyGuard.resolve(self, path: str | Path) -> Path`
@@ -54,13 +54,13 @@ Copy-Item safety_guard.py,agent_tools.py,agent_ui.py,app.py,pipeline_orchestrato
 
 - [ ] **Step 2: Write the failing sandbox check**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_sandbox.py`:
+Create `<TEMP>\opencode\check_sandbox.py`:
 
 ```python
 import sys, tempfile
 from pathlib import Path
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 from safety_guard import SafetyGuard, SandboxViolation
 from agent_tools import ToolExecutor
 
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as td:
     ex = ToolExecutor(safety=guard)
     ex._write_file("inside.txt", "hello")
     assert (root / "inside.txt").read_text(encoding="utf-8") == "hello"
-    assert not (Path(r"F:\LOCAL AI") / "workspace" / "inside.txt").exists()
+    assert not (Path(r"<APP_DIR>") / "workspace" / "inside.txt").exists()
 
     ex_hook = ToolExecutor(safety=guard, enabled_hooks=["backup_on_write"])
     ex_hook._write_file("inside.txt", "v1")
@@ -112,7 +112,7 @@ print("sandbox checks passed")
 
 - [ ] **Step 3: Run it to verify it fails**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_sandbox.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_sandbox.py`
 Expected: `AttributeError` for `SafetyGuard.resolve` or `ToolExecutor.set_workspace`.
 
 - [ ] **Step 4: Implement the instance root**
@@ -131,7 +131,7 @@ In `agent_tools.py`:
 
 - [ ] **Step 5: Run the check to verify it passes**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_sandbox.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_sandbox.py`
 Expected: `sandbox checks passed`
 
 - [ ] **Step 6: Compile**
@@ -146,7 +146,7 @@ Expected: no output.
 **Files:**
 - Modify: `pipeline_orchestrator.py:195-207`, `pipeline_orchestrator.py:347`, `pipeline_orchestrator.py:479`, `pipeline_orchestrator.py:510`, `pipeline_orchestrator.py:615`
 - Modify: `app.py:3264-3317`
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_pipeline_paths.py`
+- Test: `<TEMP>\opencode\check_pipeline_paths.py`
 
 **Interfaces:**
 - Consumes: `ToolExecutor.safety.workspace` from Task 1.
@@ -155,13 +155,13 @@ Expected: no output.
 
 - [ ] **Step 1: Write the failing path check**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_pipeline_paths.py`:
+Create `<TEMP>\opencode\check_pipeline_paths.py`:
 
 ```python
 import sys, tempfile, threading, queue
 from pathlib import Path
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 from pipeline_orchestrator import PipelineOrchestrator
 
 with tempfile.TemporaryDirectory() as td:
@@ -188,7 +188,7 @@ print("pipeline path checks passed")
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_pipeline_paths.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_pipeline_paths.py`
 Expected: `AttributeError: 'PipelineOrchestrator' object has no attribute 'set_base_dir'`.
 
 - [ ] **Step 3: Implement `set_base_dir` and `_rel`**
@@ -206,7 +206,7 @@ In `app.py` `_pipeline_run_agent_step`:
 
 - [ ] **Step 4: Run the check to verify it passes**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_pipeline_paths.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_pipeline_paths.py`
 Expected: `pipeline path checks passed`
 
 - [ ] **Step 5: Compile**
@@ -221,7 +221,7 @@ Expected: no output.
 **Files:**
 - Modify: `agent_ui.py:61-72`, `agent_ui.py:179-184`, `agent_ui.py:473-556`
 - Modify: `app.py:705-739`, `app.py:2437-2443`, `app.py:2704-2744`, `app.py:1310-1313`
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_ui.py`
+- Test: `<TEMP>\opencode\check_agent_ui.py`
 
 **Interfaces:**
 - Produces: `AgentTabBuilder.__init__(..., on_workspace_change: Optional[Callable[[], None]] = None)`
@@ -236,13 +236,13 @@ Expected: no output.
 
 - [ ] **Step 1: Write the failing Agent-tab check**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_ui.py`:
+Create `<TEMP>\opencode\check_agent_ui.py`:
 
 ```python
 import sys, tempfile, tkinter as tk
 from pathlib import Path
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 from agent_ui import AgentTabBuilder
 
 with tempfile.TemporaryDirectory() as td:
@@ -252,7 +252,7 @@ with tempfile.TemporaryDirectory() as td:
     root = tk.Tk(); root.withdraw()
     builder = AgentTabBuilder(
         root,
-        base_dir=r"F:\LOCAL AI",
+        base_dir=r"<APP_DIR>",
         on_change_callback=lambda: None,
         on_workspace_change=lambda: None,
     )
@@ -278,7 +278,7 @@ print("agent tab checks passed")
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_ui.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_agent_ui.py`
 Expected: `AttributeError` or `TclError` for the missing workspace widgets.
 
 - [ ] **Step 3: Implement the workspace section**
@@ -313,7 +313,7 @@ In `app.py`:
 
 - [ ] **Step 4: Run the check to verify it passes**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_ui.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_agent_ui.py`
 Expected: `agent tab checks passed`
 
 - [ ] **Step 5: Compile**
@@ -327,7 +327,7 @@ Expected: no output.
 
 **Files:**
 - Modify: `app.py:174-190` (`AGENT_SYSTEM_PROMPT`), `app.py:3320-3326`, `app.py:3094-3110` (`_start_generation`), queue handlers for `gen_done` / `gen_error`
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_prompt.py`
+- Test: `<TEMP>\opencode\check_agent_prompt.py`
 
 **Interfaces:**
 - Consumes: `ToolExecutor.safety.workspace`, `App._apply_active_workspace()`.
@@ -335,14 +335,14 @@ Expected: no output.
 
 - [ ] **Step 1: Write the failing prompt check**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_prompt.py`:
+Create `<TEMP>\opencode\check_agent_prompt.py`:
 
 ```python
 import sys, tempfile
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 import app as app_module
 
 a = app_module.App()
@@ -383,7 +383,7 @@ print("agent prompt/start checks passed")
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_agent_prompt.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_agent_prompt.py`
 Expected: `AssertionError: missing workspace was not reported`.
 
 - [ ] **Step 3: Implement validation and prompt**
@@ -408,7 +408,7 @@ Expected: `False`.
 
 **Files:**
 - Modify: `app.py:1180-1210` (attach row), `app.py:3553-3684` (menu + cleanup methods), `app.py:390-398` (`ChatDB` helpers if needed)
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_smart_cleanup.py`
+- Test: `<TEMP>\opencode\check_smart_cleanup.py`
 
 **Interfaces:**
 - Produces: `_smart_cleanup_payload(rows: list[tuple[str, str]]) -> list[dict] | None`
@@ -416,13 +416,13 @@ Expected: `False`.
 
 - [ ] **Step 1: Write the failing cleanup check**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_smart_cleanup.py`:
+Create `<TEMP>\opencode\check_smart_cleanup.py`:
 
 ```python
 import sys, tempfile
 from pathlib import Path
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 from app import ChatDB, _smart_cleanup_payload
 
 rows = [
@@ -460,7 +460,7 @@ print("smart cleanup checks passed")
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_smart_cleanup.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_smart_cleanup.py`
 Expected: `ImportError` for `_smart_cleanup_payload`.
 
 - [ ] **Step 3: Implement the helper and the button**
@@ -483,7 +483,7 @@ In `App`:
 
 - [ ] **Step 4: Run the check to verify it passes**
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_smart_cleanup.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_smart_cleanup.py`
 Expected: `smart cleanup checks passed`
 
 - [ ] **Step 5: Compile**
@@ -497,7 +497,7 @@ Expected: no output.
 
 **Files:**
 - Modify: `HANDOFF.md`
-- Test: `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_gui_smoke.py`
+- Test: `<TEMP>\opencode\check_gui_smoke.py`
 
 - [ ] **Step 1: Compile everything**
 
@@ -512,13 +512,13 @@ Expected: `False`.
 
 - [ ] **Step 3: GUI smoke**
 
-Create `C:\Users\VANCAR\AppData\Local\Temp\opencode\check_gui_smoke.py`:
+Create `<TEMP>\opencode\check_gui_smoke.py`:
 
 ```python
 import sys, tempfile
 from pathlib import Path
 
-sys.path.insert(0, r"F:\LOCAL AI")
+sys.path.insert(0, r"<APP_DIR>")
 import app as app_module
 
 with tempfile.TemporaryDirectory() as td:
@@ -541,7 +541,7 @@ with tempfile.TemporaryDirectory() as td:
 print("gui smoke passed")
 ```
 
-Run: `.\venv\Scripts\python.exe C:\Users\VANCAR\AppData\Local\Temp\opencode\check_gui_smoke.py`
+Run: `.\venv\Scripts\python.exe <TEMP>\opencode\check_gui_smoke.py`
 Expected: `gui smoke passed`.
 
 - [ ] **Step 4: Manual checks**

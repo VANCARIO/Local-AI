@@ -1,7 +1,7 @@
 # Task: Build Local AI Assistant GUI
 
 You are a senior Python developer. We are building a local AI assistant on Windows 11 using `customtkinter`.
-The project folder is `F:\LOCAL AI`.
+The project folder is `<APP_DIR>`.
 Python version: 3.11.
 GPU: RTX 2080 Super (8GB VRAM).
 

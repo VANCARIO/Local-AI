@@ -1,4 +1,4 @@
-# SDD ledger - plan: F:\LOCAL AI\docs\superpowers/plans/2026-12-03-agent-workspaces.md
+# SDD ledger - plan: <APP_DIR>\docs\superpowers/plans/2026-12-03-agent-workspaces.md
 Pre-flight: no shared-interface conflicts (SafetyGuard root -> ToolExecutor/pipeline/agent tab all use the same Path API).
 Task 1: complete (check_sandbox.py passed; py_compile safety_guard.py agent_tools.py OK).
 Task 2: complete (check_pipeline_paths.py passed; py_compile pipeline_orchestrator.py app.py OK).

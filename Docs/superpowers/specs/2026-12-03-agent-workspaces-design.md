@@ -2,7 +2,7 @@
 
 Date: 2026-12-03
 Status: draft for user approval
-Project: `F:\LOCAL AI` (CustomTkinter desktop app, Python 3.11)
+Project: `<APP_DIR>` (CustomTkinter desktop app, Python 3.11)
 
 ## Intent
 

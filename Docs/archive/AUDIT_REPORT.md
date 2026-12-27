@@ -195,7 +195,7 @@ def _busy(self):
 ### 4.5. Безопасность, файлы, subprocess
 
 - **`app.py:3241-3246`** — zip-slip проверка ловит только `/` и `..`; Windows-пути `C:\...`, `..\` и symlink-и не проверяются. Использовать `Path(target, member).resolve().is_relative_to(target.resolve())` и отклонять абсолютные/дисковые имена.
-- **`app.py:3251`** — жёстко `F:\LOCAL AI` в сообщении; использовать `BASE_DIR`.
+- **`app.py:3251`** — жёстко `<APP_DIR>` в сообщении; использовать `BASE_DIR`.
 - **`app.py:3528-3558`** — `subprocess.run(timeout=120)` убивает только прямой процесс, дочерние остаются; `text=True` без `encoding="utf-8"` зависит от локали; временный файл в корне проекта. Использовать `encoding="utf-8"`, `errors="replace"`, process group/job object, отдельную temp-папку; добавить флаг `exec_busy`.
 - **`app.py:3561-3582`** — каждые 5 с новый поток `_vram_worker`; если `nvidia-smi` тормозит, потоки накладываются. `memory.total` игнорируется, в тексте жёстко 8192 (`self._vram_total`). Сделать один постоянный worker/`after` с защитой от наложения и реальным total.
 - **`app.py:3189-3212`** — бэкап копирует `config.json`/`profiles.json` с персональными путями; нет ротации/очистки старых архивов. Добавить предупреждение и retention.
