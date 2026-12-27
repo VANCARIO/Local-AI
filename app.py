@@ -30,7 +30,7 @@ import customtkinter as ctk
 
 from agent_loop import AgentLoop
 from agent_tools import ToolExecutor
-from agent_ui import AgentTabBuilder
+from agent_ui import AgentTabBuilder, display_relative_path
 from pipeline_orchestrator import (
     PipelineOrchestrator,
     PipelineAborted,
@@ -3097,6 +3097,7 @@ class App(ctk.CTk):
         files_text = ", ".join(files_list) if files_list else "пусто"
         _bk_dir = _ws_dir / ".agent_tmp" / "backup"
         backups_count = len([_x for _x in _bk_dir.iterdir() if _x.is_file()]) if _bk_dir.is_dir() else 0
+        ws_display = display_relative_path(_ws_dir, BASE_DIR, base_label="<APP_DIR>")
 
         lines = [
             "# Current program settings for AI",
@@ -3156,7 +3157,7 @@ class App(ctk.CTk):
             f"- **Available profiles:** {available_profiles}",
             "",
             "## Песочница (workspace)",
-            f"- **Workspace:** {_ws_dir}",
+            f"- **Workspace:** {ws_display}",
             f"- **Files:** {files_text}",
             f"- **Backups count:** {backups_count}",
             "",
@@ -3359,8 +3360,9 @@ class App(ctk.CTk):
         self.pipeline.set_base_dir(resolved)
         profile["active_workspace"] = str(resolved)
         if hasattr(self, "agent_tab"):
+            shown = display_relative_path(resolved, BASE_DIR)
             self.agent_tab.workspace_status.configure(
-                text=f"Активная папка: {resolved}"
+                text=f"Активная папка: {shown or '—'}"
             )
 
     def _save_agent_profile_values(self, values: dict) -> None:
@@ -4242,9 +4244,10 @@ class App(ctk.CTk):
                 except OSError:
                     ws_ok = False
             if not ws_ok:
+                shown_ws = display_relative_path(raw_ws, BASE_DIR) or "—"
                 messagebox.showerror(
                     "Рабочая папка",
-                    f"Активная рабочая папка для агента недоступна: {raw_ws}\n"
+                    f"Активная рабочая папка для агента недоступна: {shown_ws}\n"
                     "Загрузка агентской задачи остановлена.",
                     parent=self,
                 )

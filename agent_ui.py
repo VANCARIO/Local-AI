@@ -16,6 +16,33 @@ from tkinter import ttk, filedialog
 from typing import Any, Callable, Dict, Iterable, Optional
 
 
+def display_relative_path(path: Any, base_dir: Any, base_label: str = "") -> str:
+    """Format paths inside base_dir without exposing the local drive prefix.
+
+    Returns a path relative to base_dir (for example ``workspace`` or
+    ``workspace\\demo``). With ``base_label`` set, the base prefix is replaced
+    by that label (for example ``<APP_DIR>/workspace/demo``). Paths outside
+    base_dir are returned unchanged.
+    """
+    raw = str(path or "").strip()
+    if not raw:
+        return ""
+    try:
+        base = Path(base_dir).expanduser().resolve()
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        rel = candidate.resolve().relative_to(base)
+    except (OSError, ValueError):
+        return raw
+    rel_posix = rel.as_posix()
+    if rel_posix in ("", "."):
+        return base_label or "."
+    if base_label:
+        return f"{base_label}/{rel_posix}"
+    return str(rel)
+
+
 # ---------------------------------------------------------------------------
 # Палитра (совпадает с основной темой приложения)
 # ---------------------------------------------------------------------------
@@ -454,6 +481,10 @@ class AgentTabBuilder:
             candidate = self.base_dir / candidate
         return str(candidate.resolve())
 
+    def _format_workspace_path(self, path: str) -> str:
+        """Display project workspaces relative to the app base directory."""
+        return display_relative_path(path, self.base_dir)
+
     def get_workspaces(self) -> list[str]:
         return list(self.workspace_paths)
 
@@ -529,13 +560,20 @@ class AgentTabBuilder:
         self.workspace_list.delete(0, "end")
         for path in self.workspace_paths:
             marker = "● " if path == self.active_workspace else "  "
-            self.workspace_list.insert("end", marker + path)
+            self.workspace_list.insert(
+                "end", marker + self._format_workspace_path(path)
+            )
         if self.active_workspace in self.workspace_paths:
             index = self.workspace_paths.index(self.active_workspace)
             self.workspace_list.selection_set(index)
             self.workspace_list.see(index)
+        active_display = (
+            self._format_workspace_path(self.active_workspace)
+            if self.active_workspace
+            else "—"
+        )
         self.workspace_status.configure(
-            text=f"Активная папка: {self.active_workspace or '—'}"
+            text=f"Активная папка: {active_display}"
         )
 
     def _notify_workspace_change(self) -> None:
