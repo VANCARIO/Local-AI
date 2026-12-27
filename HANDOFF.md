@@ -8,10 +8,11 @@
 - Собран `dist\LocalAI\LocalAI.exe` (onedir: exe ~85 МБ, всего ~1.71 ГБ / 8425 файлов; `_internal\llama_cpp\lib\*` на месте; `config.json` и `profiles.json` скопированы в корень сборки; созданы `Docs`, `Models AI`, `LoRA`, `backups`, `workspace`).
 - Смоук-тест реального EXE (не Python): запуск OK, окно «LOCAL AI — профили, LoRA, RAG»; кнопка 🔄 нашла 7B после hardlink в `dist\LocalAI\Models AI`; загрузка модели OK (VRAM ~5.4/8.2 ГБ, Flash Attention ON, KV Q8_0, GPU:ALL); чат «2+2» → «4» (3.7 t/s, первый ответ ~22 с из-за инициализации RAG/эмбеддингов); CpsAI сохранил `dist\LocalAI\Current program settings for AI.md` (1758 байт; Workspace = `F:\LOCAL AI\dist\LocalAI\workspace`); `chat_history.db` в WAL, 2 сообщения; закрытие по WM_CLOSE за 1 с, процесс завершился.
 - После теста `dist` очищен от следов: удалены тестовая hardlink-модель, `chat_history.db*`, `Current program settings for AI.md`, `chroma_db/`; `dist\LocalAI\profiles.json` восстановлен из корневой чистой заготовки. `dist/` и `build/` игнорируются git.
+- **GitHub:** добавлена MIT-лицензия (`LICENSE`, Copyright (c) 2026 VANCARIO, коммит `d51bade`); создан публичный репозиторий **https://github.com/VANCARIO/Local-AI**, запушен `main`, заполнен блок About (описание + темы `local-llm`, `llama-cpp`, `rag`, `ai-agent`, `customtkinter`, `windows`, `offline-ai`, `chromadb`); GitHub определяет лицензию как MIT.
 
 ### Next
 - Обновить и закоммитить `README.md`, `HANDOFF.md`, `BUILD_EXE.bat` (фиксы сборки).
-- При желании: создать GitHub-репозиторий по `REPO_METADATA.md` (не создавался), добавить реальные скриншоты в `Docs/screenshots/`; опционально — отмена/лимит компактификации истории (старый P1 3.9).
+- При желании: добавить реальные скриншоты в `Docs/screenshots/`; опционально — отмена/лимит компактификации истории (старый P1 3.9), GitHub Release с EXE/zip.
 
 ### Known pitfalls (EXE)
 - Модели в сборку не входят: после чистки `dist\LocalAI\Models AI\` пуст — положить `.gguf` и нажать 🔄; `dist\LocalAI\config.json`/`profiles.json` можно править, но при пересборке они перезаписываются из корня.
@@ -37,7 +38,7 @@
 - **Проверки:** `py_compile` всех 8 модулей — OK. Temp-тесты: WAL/индекс, LRU-кэш токенов, рекурсивный RAG (23 с) — PASS. Живой e2e в реальном `App.mainloop()` на 7B: **17/17 PASS** (шаблон/воркспейс/модель, загрузка 7B 2.6 с, чат «4», RAG с источниками, агент `read_file` → «КВАНТ-7788», конвейер `hello.txt`/плана/`approved`/лога, фоновый счётчик контекста, снимок CpsAI 1631 символ без `count_tokens` на MainThread, чистое закрытие). Более ранние живые тесты: 7B/30B чат, пайплайн 7B (13 с) и 30B→7B→30B (44 с).
 
 ### Next
-- Релизные изменения закоммичены `34cfb24`; 27.12.2026 сборка EXE проверена и фиксы `BUILD_EXE.bat`/доки коммитятся отдельно. GitHub-репозиторий по `REPO_METADATA.md` не создавался.
+- Релизные изменения закоммичены `34cfb24`; 27.12.2026 сборка EXE проверена и фиксы `BUILD_EXE.bat`/доки закоммичены; GitHub-репозиторий создан и запушен: https://github.com/VANCARIO/Local-AI (см. раздел 2026-12-27 выше).
 - Добавить реальные скриншоты в `Docs/screenshots/` по списку и при желании вставить их в README.
 - Опционально из старых P1: отмена/лимит компактификации истории (3.9) — в этой итерации не делалось.
 
